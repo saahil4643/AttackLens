@@ -88,6 +88,10 @@ export interface Finding {
   description: string;
   impact?: string;
   remediation?: string;
+  attack_type?: string;
+  attackType?: string;
+  attack_vector?: string;
+  threat_scenario?: string;
   evidence?: any;
   request?: string;
   response?: string;

@@ -38,6 +38,159 @@ class FindingsEngine:
     """
 
     @staticmethod
+    def derive_attack_type_info(
+        cwe: str = "",
+        title: str = "",
+        description: str = "",
+        source_module: str = ""
+    ) -> Dict[str, str]:
+        """
+        Derives standard attack classifications, attack vectors, and theoretical threat scenarios
+        for security findings based on CWE codes, titles, and descriptions.
+        """
+        cwe_lower = (cwe or "").lower()
+        title_lower = (title or "").lower()
+        desc_lower = (description or "").lower()
+        combined = f"{cwe_lower} {title_lower} {desc_lower}"
+
+        # 1. SSL / TLS / Plaintext HTTP / HSTS
+        if "hsts" in combined or "strict-transport-security" in combined or "http not upgraded" in combined or "cwe-319" in combined:
+            return {
+                "attack_type": "Man-in-the-Middle (MitM) / SSL Stripping",
+                "attack_vector": "Network Eavesdropping & Protocol Downgrade",
+                "threat_scenario": "An attacker on an untrusted network intercepts unencrypted HTTP traffic or strips TLS upgrades to eavesdrop on session credentials and sensitive data in transit."
+            }
+
+        # 2. Cookie flags (HttpOnly, Secure, SameSite, Session Hijacking)
+        if "httponly" in combined or "cwe-1004" in combined:
+            return {
+                "attack_type": "Session Hijacking (via XSS)",
+                "attack_vector": "Client-Side DOM Script Execution",
+                "threat_scenario": "If client-side script injection (XSS) occurs, the lack of the HttpOnly flag permits malicious scripts to read session cookies from document.cookie and exfiltrate authentication tokens."
+            }
+        if "samesite" in combined or "cwe-1275" in combined:
+            return {
+                "attack_type": "Cross-Site Request Forgery (CSRF)",
+                "attack_vector": "Cross-Origin Ambient Credential Abuse",
+                "threat_scenario": "Absence of the SameSite cookie attribute allows third-party malicious web pages to trigger unauthorized state-changing browser requests with authenticated session cookies."
+            }
+        if ("cookie" in combined and "secure" in combined) or "cwe-614" in combined:
+            return {
+                "attack_type": "Plaintext Session Interception",
+                "attack_vector": "Cleartext Network Transport",
+                "threat_scenario": "Cookies missing the Secure attribute can be inadvertently transmitted over unencrypted HTTP requests on the same domain, exposing session tokens to network sniffers."
+            }
+
+        # 3. CSRF Protection
+        if "csrf" in combined or "cwe-352" in combined:
+            return {
+                "attack_type": "Cross-Site Request Forgery (CSRF)",
+                "attack_vector": "Unauthenticated Cross-Origin Form/API Dispatch",
+                "threat_scenario": "An adversary tricks an authenticated user into visiting a hostile page that dispatches background state-modifying requests without valid CSRF anti-forgery validation."
+            }
+
+        # 4. Clickjacking / Framing
+        if "clickjacking" in combined or "frame-options" in combined or "frame-ancestors" in combined or "cwe-1021" in combined:
+            return {
+                "attack_type": "Clickjacking (UI Redressing)",
+                "attack_vector": "Iframe Overlay & Decoy Action Hijacking",
+                "threat_scenario": "An attacker embeds the application in a transparent iframe on a malicious website, tricking authenticated users into clicking sensitive controls while interacting with a decoy page."
+            }
+
+        # 5. Content-Security-Policy & MIME Sniffing
+        if "content-security-policy" in combined or "csp" in title_lower:
+            return {
+                "attack_type": "Cross-Site Scripting (XSS) Amplification",
+                "attack_vector": "Arbitrary Script Execution & Resource Injection",
+                "threat_scenario": "Without a restrictive Content Security Policy, injected scripts or compromised third-party dependencies can execute unrestricted and exfiltrate sensitive data."
+            }
+        if "nosniff" in combined or "mime" in combined:
+            return {
+                "attack_type": "MIME-Type Sniffing / Content Confusion",
+                "attack_vector": "MIME Sniffing & Script Execution",
+                "threat_scenario": "Browsers may misinterpret non-executable user-uploaded content as executable HTML or JavaScript, circumventing file type restrictions."
+            }
+
+        # 6. Sensitive Endpoints & Diagnostic Routes
+        if "actuator" in combined or "metrics" in combined:
+            return {
+                "attack_type": "Internal Metrics & Configuration Leakage",
+                "attack_vector": "Unauthenticated Diagnostic Route Access",
+                "threat_scenario": "Publicly exposed management endpoints can leak JVM thread dumps, system metrics, heap configurations, or environment variables to unauthenticated actors."
+            }
+        if "swagger" in combined or "api/schema" in combined or "openapi" in combined:
+            return {
+                "attack_type": "API Attack Surface Reconnaissance",
+                "attack_vector": "API Schema Enumeration & Endpoint Mapping",
+                "threat_scenario": "Publicly exposed OpenAPI/Swagger documentation reveals internal API routing, parameters, and schema structures, facilitating targeted endpoint probing."
+            }
+        if "admin" in combined and "endpoint" in combined:
+            return {
+                "attack_type": "Administrative Portal Brute-Force & Enumeration",
+                "attack_vector": "Public Management Interface Exposure",
+                "threat_scenario": "Exposing administrative login portals directly to the internet allows adversaries to conduct automated credential stuffing, password spraying, and brute-force attacks."
+            }
+
+        # 7. Server Header & Information Disclosure
+        if "server" in combined and "header" in combined:
+            return {
+                "attack_type": "Software Version Fingerprinting",
+                "attack_vector": "Banner Grabbing & CVE Matching",
+                "threat_scenario": "Exposing precise web server or operating system banners enables prospective attackers to map targeted, unpatched CVEs against exact software versions."
+            }
+        if "permissions-policy" in combined or "referrer-policy" in combined:
+            return {
+                "attack_type": "Browser Privacy & Feature Exposure",
+                "attack_vector": "Browser Context & Referrer Leakage",
+                "threat_scenario": "Lack of explicit policies allows sensitive referrer paths to leak to external origins or permits browser hardware features without explicit restrictions."
+            }
+
+        # 8. SSRF
+        if "ssrf" in combined or "cwe-918" in combined or "server-side request" in combined:
+            return {
+                "attack_type": "Server-Side Request Forgery (SSRF)",
+                "attack_vector": "Arbitrary Outbound Backend Request Forgery",
+                "threat_scenario": "An attacker manipulates backend HTTP client calls to probe internal RFC1918 subnets, cloud metadata services (e.g., 169.254.169.254), or unauthenticated local daemons."
+            }
+
+        # 9. Hardcoded Secrets & Credentials
+        if "cwe-798" in combined or "hardcoded" in combined or "secret" in combined or "api key" in combined or "private key" in combined:
+            return {
+                "attack_type": "Hardcoded Credential & Key Extraction",
+                "attack_vector": "Source Code Analysis & Decompilation",
+                "threat_scenario": "Embedded database credentials, API tokens, or cryptographic signing keys in code or client bundles allow unauthorized actors to impersonate administrative services."
+            }
+        if "cwe-256" in combined or "plaintext password" in combined:
+            return {
+                "attack_type": "Plaintext Credential Compromise",
+                "attack_vector": "Database Storage Inspection / Memory Sniffing",
+                "threat_scenario": "Storing unhashed passwords in memory or models allows anyone with database or log access to retrieve user credentials in cleartext."
+            }
+
+        # 10. SQL Injection
+        if "cwe-89" in combined or "sql injection" in combined or "sqli" in combined:
+            return {
+                "attack_type": "SQL Injection (SQLi)",
+                "attack_vector": "Dynamic Query String Concatenation",
+                "threat_scenario": "Unsanitized user input concatenated into SQL queries allows attackers to bypass authentication, dump sensitive database tables, or execute database procedures."
+            }
+
+        # 11. Cross-Site Scripting (XSS)
+        if "cwe-79" in combined or "xss" in combined or "cross-site scripting" in combined:
+            return {
+                "attack_type": "Cross-Site Scripting (XSS)",
+                "attack_vector": "Unsanitized DOM / HTML Reflection",
+                "threat_scenario": "Unescaped user input rendered in the browser DOM allows adversaries to inject arbitrary JavaScript, hijack sessions, and manipulate page contents."
+            }
+
+        # Default fallback
+        return {
+            "attack_type": "Security Configuration & Access Control Weakness",
+            "attack_vector": "Perimeter & Service Misconfiguration",
+            "threat_scenario": "The identified weakness degrades defense-in-depth security boundaries, enabling adversaries to chain reconnaissance findings into unauthorized actions."
+        }
+
+    @staticmethod
     def compute_fingerprint(
         source_module: str,
         target: str,
@@ -120,6 +273,13 @@ class FindingsEngine:
             or MODULE_METADATA_MAP.get(source_module, source_module)
         )
 
+        attack_info = FindingsEngine.derive_attack_type_info(
+            cwe=cwe,
+            title=title,
+            description=description,
+            source_module=source_module
+        )
+
         return {
             "title": title[:256],
             "description": description,
@@ -136,6 +296,9 @@ class FindingsEngine:
             "response_data": response_data,
             "remediation": remediation,
             "references": references,
+            "attack_type": attack_info["attack_type"],
+            "attack_vector": attack_info["attack_vector"],
+            "threat_scenario": attack_info["threat_scenario"],
         }
 
     @classmethod

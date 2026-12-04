@@ -989,7 +989,23 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                         </h4>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, flexWrap: 'wrap' }}>
+                        {(f.attack_type || f.attackType) && (
+                          <span style={{
+                            padding: '2px 8px',
+                            borderRadius: 4,
+                            background: 'rgba(245, 158, 11, 0.15)',
+                            color: '#f59e0b',
+                            border: '1px solid rgba(245, 158, 11, 0.3)',
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4
+                          }}>
+                            <Zap style={{ width: 11, height: 11 }} />
+                            {f.attack_type || f.attackType}
+                          </span>
+                        )}
                         {f.cwe && (
                           <span style={{
                             padding: '2px 6px',
@@ -1020,6 +1036,20 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                     <p style={{ fontSize: 13, color: 'var(--fg-muted)', lineHeight: 1.5, margin: 0 }}>
                       {f.description}
                     </p>
+
+                    {f.threat_scenario && (
+                      <div style={{
+                        background: 'rgba(245, 158, 11, 0.08)',
+                        borderLeft: '3px solid #f59e0b',
+                        padding: '8px 12px',
+                        borderRadius: '0 6px 6px 0',
+                        fontSize: 12,
+                        color: 'var(--fg-default)'
+                      }}>
+                        <strong style={{ color: '#f59e0b' }}>⚠️ Theoretical Threat Scenario: </strong>
+                        <span style={{ color: 'var(--fg-muted)' }}>{f.threat_scenario}</span>
+                      </div>
+                    )}
 
                     {/* Affected Asset & Evidence */}
                     <div style={{
@@ -1315,6 +1345,26 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                 <div>
                   <strong style={{ color: 'var(--fg-default)' }}>Attack Surface Scope:</strong> {openPortsCount} open ports, {technologiesCount} tech components, {endpointsCount} API routes
                 </div>
+                {findings.some(f => f.attack_type || f.attackType) && (
+                  <div>
+                    <strong style={{ color: 'var(--fg-default)' }}>Identified Threat Vectors: </strong>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                      {Array.from(new Set(findings.map(f => f.attack_type || f.attackType).filter(Boolean))).slice(0, 5).map((atk, i) => (
+                        <span key={i} style={{
+                          fontSize: 11,
+                          padding: '2px 8px',
+                          borderRadius: 4,
+                          background: 'rgba(245, 158, 11, 0.15)',
+                          color: '#f59e0b',
+                          border: '1px solid rgba(245, 158, 11, 0.3)',
+                          fontWeight: 700
+                        }}>
+                          {atk}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Quick Action Links */}

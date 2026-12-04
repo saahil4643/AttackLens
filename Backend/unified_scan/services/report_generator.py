@@ -12,6 +12,7 @@ from django.utils import timezone
 from ..models import Finding, SecurityReport, UnifiedScanRecord
 from .risk_engine import RiskScoringEngine
 from .correlation_engine import AttackSurfaceCorrelationEngine
+from .findings_engine import FindingsEngine
 
 logger = logging.getLogger("unified_scan.report_generator")
 
@@ -180,8 +181,10 @@ class SecurityReportGenerator:
         tls_count = len(inv.get("tls", []))
         total_assets = as_summary.get("total_assets", ports_count + tech_count + endpoints_count + apis_count + 1)
 
-        # Build Detailed Findings HTML Cards
+        # Build Detailed Findings HTML Cards & Attack Vector Matrix
         findings_html = ""
+        attack_types_map: Dict[str, Dict[str, Any]] = {}
+
         for idx, f in enumerate(findings, start=1):
             s_color = {
                 "critical": "#ef4444",
@@ -197,6 +200,23 @@ class SecurityReportGenerator:
             remed = html.escape(f.remediation or "Apply current vendor security patches, configure defensive access control, and enforce strict input validation.")
             cwe = html.escape(f.cwe or "N/A")
             mod_name = html.escape(f.source_module_name or f.source_module)
+
+            # Extract standard attack vector and threat classification
+            atk_info = FindingsEngine.derive_attack_type_info(f.cwe, f.title, f.description, f.source_module)
+            atk_type = html.escape(atk_info.get("attack_type", "Security Misconfiguration"))
+            atk_vec = html.escape(atk_info.get("attack_vector", "Perimeter Weakness"))
+            threat_scenario = html.escape(atk_info.get("threat_scenario", ""))
+
+            # Aggregate into Attack Matrix
+            if atk_type not in attack_types_map:
+                attack_types_map[atk_type] = {
+                    "count": 0,
+                    "vector": atk_vec,
+                    "findings": []
+                }
+            attack_types_map[atk_type]["count"] += 1
+            if len(attack_types_map[atk_type]["findings"]) < 3:
+                attack_types_map[atk_type]["findings"].append(f_title)
 
             evidence_str = ""
             if f.evidence and isinstance(f.evidence, dict):
@@ -226,10 +246,16 @@ class SecurityReportGenerator:
                     <div><strong>Source Engine:</strong> {mod_name}</div>
                     <div><strong>CWE:</strong> {cwe}</div>
                     <div><strong>Status:</strong> {f.status.upper()}</div>
+                    <div><strong>Possible Attack Type:</strong> <span class="attack-type-pill">{atk_type}</span></div>
+                    <div><strong>Threat Vector:</strong> <span style="color: #cbd5e1;">{atk_vec}</span></div>
                 </div>
 
                 <div class="finding-body">
                     <p><strong>Description:</strong> {desc}</p>
+                    <div class="threat-scenario-box">
+                        <strong style="color: #f59e0b; display: block; margin-bottom: 4px;">⚠️ Theoretical Threat Scenario:</strong>
+                        <p style="margin: 0; color: #fde68a;">{threat_scenario}</p>
+                    </div>
                     {evidence_str}
                     <div class="remediation-box">
                         <strong>Actionable Remediation:</strong>
@@ -237,6 +263,30 @@ class SecurityReportGenerator:
                     </div>
                 </div>
             </div>
+            """
+
+        # Build Attack Matrix Rows for Section 3
+        attack_matrix_rows = ""
+        if attack_types_map:
+            for atk_name, data in attack_types_map.items():
+                findings_sample = ", ".join(data["findings"])
+                if data["count"] > len(data["findings"]):
+                    findings_sample += f" (+{data['count'] - len(data['findings'])} more)"
+                attack_matrix_rows += f"""
+                <tr>
+                    <td><span class="attack-type-pill">{atk_name}</span></td>
+                    <td style="color: #cbd5e1;">{data['vector']}</td>
+                    <td style="text-align: center; font-weight: 800; color: #ef4444;">{data['count']}</td>
+                    <td style="font-size: 11px; color: var(--text-muted);">{findings_sample}</td>
+                </tr>
+                """
+        else:
+            attack_matrix_rows = """
+            <tr>
+                <td colspan="4" style="text-align: center; color: var(--text-muted); padding: 18px;">
+                    No actionable attack vectors identified across audited components.
+                </td>
+            </tr>
             """
 
         if not findings_html:
@@ -475,6 +525,25 @@ class SecurityReportGenerator:
             margin: 10px 0;
             overflow-x: auto;
         }}
+        .attack-type-pill {{
+            background: rgba(245, 158, 11, 0.15);
+            color: #f59e0b;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            font-size: 11px;
+            font-weight: 800;
+            padding: 2px 8px;
+            border-radius: 4px;
+            display: inline-block;
+        }}
+        .threat-scenario-box {{
+            background: rgba(245, 158, 11, 0.08);
+            border-left: 3px solid #f59e0b;
+            padding: 10px 14px;
+            border-radius: 0 6px 6px 0;
+            font-size: 12px;
+            color: #fef3c7;
+            margin: 10px 0;
+        }}
         .remediation-box {{
             background: rgba(16, 185, 129, 0.08);
             border-left: 3px solid #10b981;
@@ -524,6 +593,8 @@ class SecurityReportGenerator:
             .score-card, .finding-card, .scope-box {{ background: #f8fafc !important; color: #000000 !important; border-color: #cbd5e1 !important; page-break-inside: avoid; }}
             .finding-title, .brand-title, .section-title {{ color: #000000 !important; }}
             .finding-body p {{ color: #334155 !important; }}
+            .attack-type-pill {{ border-color: #f59e0b !important; color: #b45309 !important; background: #fef3c7 !important; }}
+            .threat-scenario-box {{ background: #fffbeb !important; color: #78350f !important; border-color: #f59e0b !important; }}
             .remediation-box {{ background: #f0fdf4 !important; color: #166534 !important; border-color: #22c55e !important; }}
             .evidence-block {{ background: #f1f5f9 !important; color: #0f172a !important; border-color: #cbd5e1 !important; }}
         }}
@@ -638,14 +709,33 @@ class SecurityReportGenerator:
             </tbody>
         </table>
 
-        <!-- Section 3: Detailed Vulnerability Findings -->
-        <h3 class="section-title">3. Detailed Security Findings & Evidence</h3>
+        <!-- Section 3: Possible Attack Vectors & Threat Matrix -->
+        <h3 class="section-title">3. Possible Attack Vectors & Threat Classification Matrix</h3>
+        <p style="font-size: 13px; color: #cbd5e1; margin-bottom: 14px;">
+            The matrix below outlines the specific threat classifications and theoretical attack types mapped from the detected weaknesses, enabling developers and administrators to prioritize threat-informed defenses.
+        </p>
+        <table class="surface-table">
+            <thead>
+                <tr>
+                    <th style="width: 25%;">Possible Attack Type</th>
+                    <th style="width: 28%;">Threat Vector</th>
+                    <th style="width: 10%; text-align: center;">Findings</th>
+                    <th style="width: 37%;">Associated Vulnerabilities Sample</th>
+                </tr>
+            </thead>
+            <tbody>
+                {attack_matrix_rows}
+            </tbody>
+        </table>
+
+        <!-- Section 4: Detailed Vulnerability Findings -->
+        <h3 class="section-title">4. Detailed Security Findings & Evidence</h3>
         <div class="findings-list">
             {findings_html}
         </div>
 
-        <!-- Section 4: Remediation Roadmap -->
-        <h3 class="section-title">4. Strategic Remediation Roadmap</h3>
+        <!-- Section 5: Remediation Roadmap -->
+        <h3 class="section-title">5. Strategic Remediation Roadmap</h3>
         <div style="background: var(--bg-inset); border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px; font-size: 13px;">
             <ol style="padding-left: 20px; line-height: 1.8; color: #cbd5e1;">
                 <li><strong>Immediate (24-48 Hours):</strong> Remediate all {crit_count} Critical severity vulnerabilities and isolate exposed database/administrative ports from the public internet.</li>

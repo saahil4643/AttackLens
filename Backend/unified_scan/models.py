@@ -205,7 +205,17 @@ class Finding(models.Model):
     def __str__(self):
         return f"[{self.severity.upper()}] {self.title} ({self.source_module}) on {self.target}"
 
+    def get_attack_info(self):
+        from .services.findings_engine import FindingsEngine
+        return FindingsEngine.derive_attack_type_info(
+            cwe=self.cwe,
+            title=self.title,
+            description=self.description,
+            source_module=self.source_module
+        )
+
     def to_dict(self):
+        attack_info = self.get_attack_info()
         return {
             "id": str(self.id),
             "scanId": str(self.scan.id) if self.scan else None,
@@ -228,6 +238,10 @@ class Finding(models.Model):
             "response": self.response_data,
             "remediation": self.remediation,
             "references": self.references or [],
+            "attack_type": attack_info["attack_type"],
+            "attackType": attack_info["attack_type"],
+            "attack_vector": attack_info["attack_vector"],
+            "threat_scenario": attack_info["threat_scenario"],
             "status": self.status,
             "status_note": self.status_note,
             "fingerprint_hash": self.fingerprint_hash,
