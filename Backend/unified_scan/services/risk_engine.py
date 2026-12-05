@@ -30,7 +30,7 @@ SEVERITY_WEIGHTS: Dict[str, float] = {
     "high": 20.0,
     "medium": 8.0,
     "low": 2.5,
-    "info": 0.5,
+    "info": 0.0,
 }
 
 CONFIDENCE_MULTIPLIERS: Dict[str, float] = {
@@ -127,6 +127,38 @@ class RiskScoringEngine:
         score = 100.0 * (1.0 - math.exp(-total_raw_risk / 35.0))
         return round(min(100.0, max(0.0, score)), 1)
 
+    @classmethod
+    def normalize_tiered_risk(
+        cls,
+        severity_risk_sums: Dict[str, float],
+        active_severity_counts: Dict[str, int]
+    ) -> float:
+        """
+        Realistic calibrated risk score (0-100):
+        - Caps cumulative low/medium hygiene findings so minor hardening items never
+          falsely escalate to High/Critical risk.
+        - Enforces realistic severity floors when active High (>= 52) or Critical (>= 78)
+          exploitable issues are present.
+        """
+        capped_low = min(14.0, severity_risk_sums.get("low", 0.0))
+        capped_med = min(28.0, severity_risk_sums.get("medium", 0.0))
+        high_raw = severity_risk_sums.get("high", 0.0)
+        crit_raw = severity_risk_sums.get("critical", 0.0)
+
+        effective_raw = crit_raw + high_raw + capped_med + capped_low
+        base_score = cls.normalize_risk_score(effective_raw)
+
+        if active_severity_counts.get("critical", 0) > 0:
+            # Active critical exploit exposure places target squarely in Critical tier (78-100)
+            extra = min(22.0, (active_severity_counts["critical"] - 1) * 7.0 + active_severity_counts.get("high", 0) * 3.0)
+            base_score = max(base_score, round(min(100.0, 78.0 + extra), 1))
+        elif active_severity_counts.get("high", 0) > 0:
+            # Active high exposure places target at least in High tier (52-74)
+            extra = min(20.0, (active_severity_counts["high"] - 1) * 6.0 + active_severity_counts.get("medium", 0) * 2.0)
+            base_score = max(base_score, round(min(74.0, 52.0 + extra), 1))
+
+        return round(min(100.0, max(0.0, base_score)), 1)
+
     @staticmethod
     def get_risk_level(risk_score: float) -> tuple[str, str]:
         """
@@ -162,6 +194,8 @@ class RiskScoringEngine:
         severity_risk_sums = {"critical": 0.0, "high": 0.0, "medium": 0.0, "low": 0.0, "info": 0.0}
 
         module_raw_risk: Dict[str, float] = {k: 0.0 for k in MODULE_METADATA_MAP}
+        module_sev_sums: Dict[str, Dict[str, float]] = {k: {"critical": 0.0, "high": 0.0, "medium": 0.0, "low": 0.0, "info": 0.0} for k in MODULE_METADATA_MAP}
+        module_active_counts: Dict[str, Dict[str, int]] = {k: {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0} for k in MODULE_METADATA_MAP}
         module_finding_counts: Dict[str, int] = {k: 0 for k in MODULE_METADATA_MAP}
         module_highest_sev: Dict[str, str] = {k: "info" for k in MODULE_METADATA_MAP}
 
@@ -204,6 +238,9 @@ class RiskScoringEngine:
             # Module breakdown
             if source_mod in module_raw_risk:
                 module_raw_risk[source_mod] += f_risk
+                module_sev_sums[source_mod][sev] += f_risk
+                if status not in ("remediated", "resolved", "accepted", "accepted_risk", "false_positive"):
+                    module_active_counts[source_mod][sev] += 1
                 module_finding_counts[source_mod] += 1
                 # Track highest severity
                 sev_order = ["info", "low", "medium", "high", "critical"]
@@ -225,8 +262,8 @@ class RiskScoringEngine:
                     "cvss": f_dict.get("cvss") or f_dict.get("cvss_score") or 0.0,
                 })
 
-        # Overall Normalized Risk Score (0-100)
-        overall_risk_score = cls.normalize_risk_score(total_raw_risk)
+        # Overall Normalized Risk Score (0-100) using realistic tiered calibration
+        overall_risk_score = cls.normalize_tiered_risk(severity_risk_sums, active_severity_counts)
         # Security Posture Score (100 = Clean, 0 = Compromised)
         posture_score = round(max(0.0, 100.0 - overall_risk_score), 1)
         risk_level, grade = cls.get_risk_level(overall_risk_score)
@@ -237,8 +274,8 @@ class RiskScoringEngine:
 
         # Module Risk Matrix
         module_breakdown = {}
-        for mod_id, raw_r in module_raw_risk.items():
-            mod_score = cls.normalize_risk_score(raw_r)
+        for mod_id in module_raw_risk:
+            mod_score = cls.normalize_tiered_risk(module_sev_sums[mod_id], module_active_counts[mod_id])
             mod_level, mod_grade = cls.get_risk_level(mod_score)
             module_breakdown[mod_id] = {
                 "module_id": mod_id,

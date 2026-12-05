@@ -879,6 +879,8 @@ COMMON_API_PROBE_PATHS = [
     "/api/v1/roles", "/api/v1/permissions",
     # Metrics & Monitoring
     "/metrics", "/metrics/", "/_health", "/_status",
+    # Sensitive Configuration & Repository Exposures
+    "/.env", "/.git/HEAD", "/.git/config", "/phpinfo.php", "/server-status",
 ]
 
 
@@ -946,6 +948,8 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
     out_of_scope_javascript_files = set()
     in_scope_api_paths = set()
     out_of_scope_api_paths = set()
+    endpoint_status_codes = {}
+    robots_disallowed_paths = set()
     forms = []
     seen_form_signatures = set()
     sitemap_urls = set()
@@ -955,13 +959,16 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
     base_origin = f"{urllib.parse.urlparse(start_url).scheme}://{urllib.parse.urlparse(start_url).netloc}"
 
     # Helper to register and categorize an endpoint
-    def register_endpoint(raw_url: str):
+    def register_endpoint(raw_url: str, status_code: int | None = None):
         if not raw_url or raw_url.startswith(("javascript:", "mailto:", "tel:", "#", "data:")):
             return
         cleaned = clean_url_path(raw_url)
         parsed = urllib.parse.urlparse(cleaned)
         if not parsed.scheme or not parsed.netloc:
             return
+
+        if status_code is not None:
+            endpoint_status_codes[cleaned] = status_code
 
         host = parsed.hostname or ""
         is_api = bool(API_PATTERN_REGEX.search(parsed.path) or "api." in host.lower() or "/graphql" in parsed.path.lower())
@@ -986,7 +993,7 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
         r_resp = session.get(robots_url, timeout=5.0, allow_redirects=True, verify=False)
         if r_resp.status_code == 200 and "text" in r_resp.headers.get("Content-Type", ""):
             robots_txt_found = True
-            register_endpoint(robots_url)
+            register_endpoint(robots_url, status_code=200)
             if event_callback:
                 event_callback("robots_found", f"Found /robots.txt on {base_hostname}")
 
@@ -998,6 +1005,7 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
                         path_val = parts[1].strip()
                         if path_val and not path_val.startswith("#"):
                             full_ep = clean_url_path(urllib.parse.urljoin(base_origin, path_val))
+                            robots_disallowed_paths.add(full_ep)
                             register_endpoint(full_ep)
                 elif line.lower().startswith("sitemap:"):
                     parts = line.split(":", 1)
@@ -1045,7 +1053,7 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
             time.sleep(0.02)  # polite rate-limit pacing
             page_resp = session.get(current_url_clean, timeout=6.0, allow_redirects=True, verify=False)
             final_page_url = clean_url_path(page_resp.url)
-            register_endpoint(final_page_url)
+            register_endpoint(final_page_url, status_code=page_resp.status_code)
 
             content_type = page_resp.headers.get("Content-Type", "").lower()
             if "text/html" not in content_type:
@@ -1160,7 +1168,7 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
             probe_result = future.result()
             if probe_result:
                 probed_url, status_code = probe_result
-                register_endpoint(probed_url)
+                register_endpoint(probed_url, status_code=status_code)
                 if event_callback:
                     event_callback("api_route_found", f"[{status_code}] {probed_url}")
 
@@ -1168,16 +1176,19 @@ def crawl_target_endpoints(target_info, max_pages=25, event_callback=None):
     all_api_paths = sorted(list(in_scope_api_paths | out_of_scope_api_paths))
     all_javascript_files = sorted(list(in_scope_javascript_files | out_of_scope_javascript_files))
 
-    # Build structured discovered_endpoints list (URL + path + method + scope) for UI rendering
+    # Build structured discovered_endpoints list (URL + path + method + real status) for UI rendering
     discovered_endpoints_structured = []
     for ep_url in sorted(list(in_scope_endpoints)):
         parsed_ep = urllib.parse.urlparse(ep_url)
         ep_path = parsed_ep.path or "/"
+        observed_status = endpoint_status_codes.get(ep_url)
         discovered_endpoints_structured.append({
             "url": ep_url,
             "path": ep_path,
             "method": "GET",
-            "status_code": 200,
+            "status_code": observed_status,
+            "verified": observed_status is not None,
+            "from_robots": ep_url in robots_disallowed_paths and observed_status is None,
             "scope": "in-scope",
             "is_api": bool(API_PATTERN_REGEX.search(ep_path)),
         })

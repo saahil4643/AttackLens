@@ -386,11 +386,11 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
   ];
 
   if (loading && !refreshing && findings.length === 0) {
-    return <LoadingState message="Connecting to Unified Findings Engine..." />;
+    return <LoadingState message="Loading forensic critical issues ledger..." />;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingBottom: 40 }}>
+    <div className="page-enter" style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingBottom: 40 }}>
       {/* Top Header */}
       <div
         style={{
@@ -404,195 +404,119 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 8,
-                background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.2), rgba(249, 115, 22, 0.2))',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#ef4444',
-              }}
-            >
-              <ShieldAlert style={{ width: 18, height: 18 }} />
-            </div>
-            <div>
-              <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--fg-default)', margin: 0 }}>
-                Unified Findings Engine
-              </h1>
-              <p style={{ fontSize: 13, color: 'var(--fg-muted)', margin: 0, marginTop: 2 }}>
-                Normalized, deduplicated security vulnerabilities consolidated across all 9 scanners
-              </p>
-            </div>
-          </div>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--fg-default)', margin: 0, letterSpacing: '-0.02em' }}>
+            Critical Issues &amp; Forensic Triage
+          </h1>
+          <p style={{ fontSize: 13, color: 'var(--fg-muted)', margin: '4px 0 0 0' }}>
+            Verified issues consolidated with forensic artifacts, CVSS scoring, and remediation guidance
+          </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            onClick={() => setSeverityFilter(severityFilter === 'critical' ? 'all' : 'critical')}
+            className={severityFilter === 'critical' ? 'btn btn-danger' : 'btn btn-default'}
+            style={{ fontSize: 12 }}
+          >
+            <AlertTriangle style={{ width: 13, height: 13 }} />
+            {severityFilter === 'critical' ? 'Showing Critical Only' : 'Focus Critical'}
+          </button>
           <button
             onClick={() => fetchFindingsData(true)}
             disabled={refreshing}
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+            className="btn btn-default"
+            style={{ fontSize: 12 }}
           >
             <RefreshCw style={{ width: 13, height: 13, animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
-            {refreshing ? 'Syncing...' : 'Sync Findings'}
+            {refreshing ? 'Syncing...' : 'Sync'}
           </button>
         </div>
       </div>
 
-      {/* Severity Stat Cards */}
+      {/* Focused 4-Card Summary Row */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
           gap: 12,
         }}
       >
-        {/* Critical Card */}
         <div
           onClick={() => setSeverityFilter(severityFilter === 'critical' ? 'all' : 'critical')}
+          className="stat-card clickable"
           style={{
-            background: severityFilter === 'critical' ? 'rgba(239, 68, 68, 0.15)' : 'var(--card-bg)',
-            border: `1px solid ${severityFilter === 'critical' ? '#ef4444' : 'var(--border-default)'}`,
-            borderRadius: 10,
-            padding: '14px 16px',
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
+            background: severityFilter === 'critical' ? 'var(--danger-subtle)' : 'var(--bg-subtle)',
+            borderColor: severityFilter === 'critical' ? 'var(--danger-fg)' : 'var(--border-default)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#ef4444' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--danger-fg)' }}>
               Critical
             </span>
-            <AlertTriangle style={{ width: 15, height: 15, color: '#ef4444' }} />
+            <AlertTriangle style={{ width: 14, height: 14, color: 'var(--danger-fg)' }} />
           </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#ef4444', fontFamily: 'JetBrains Mono, monospace' }}>
+          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--danger-fg)', fontFamily: 'JetBrains Mono, monospace' }}>
             {sevCounts.critical || 0}
           </div>
-          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Immediate exploit risk</div>
+          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Immediate action required</div>
         </div>
 
-        {/* High Card */}
         <div
           onClick={() => setSeverityFilter(severityFilter === 'high' ? 'all' : 'high')}
+          className="stat-card clickable"
           style={{
-            background: severityFilter === 'high' ? 'rgba(249, 115, 22, 0.15)' : 'var(--card-bg)',
-            border: `1px solid ${severityFilter === 'high' ? '#f97316' : 'var(--border-default)'}`,
-            borderRadius: 10,
-            padding: '14px 16px',
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
+            background: severityFilter === 'high' ? 'var(--attention-subtle)' : 'var(--bg-subtle)',
+            borderColor: severityFilter === 'high' ? 'var(--attention-fg)' : 'var(--border-default)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#f97316' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-muted)' }}>
               High
             </span>
-            <ShieldAlert style={{ width: 15, height: 15, color: '#f97316' }} />
+            <ShieldAlert style={{ width: 14, height: 14, color: 'var(--attention-fg)' }} />
           </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#f97316', fontFamily: 'JetBrains Mono, monospace' }}>
+          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--fg-default)', fontFamily: 'JetBrains Mono, monospace' }}>
             {sevCounts.high || 0}
           </div>
           <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Severe exposure</div>
         </div>
 
-        {/* Medium Card */}
         <div
           onClick={() => setSeverityFilter(severityFilter === 'medium' ? 'all' : 'medium')}
+          className="stat-card clickable"
           style={{
-            background: severityFilter === 'medium' ? 'rgba(234, 179, 8, 0.15)' : 'var(--card-bg)',
-            border: `1px solid ${severityFilter === 'medium' ? '#eab308' : 'var(--border-default)'}`,
-            borderRadius: 10,
-            padding: '14px 16px',
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
+            background: severityFilter === 'medium' ? 'var(--warning-subtle)' : 'var(--bg-subtle)',
+            borderColor: severityFilter === 'medium' ? 'var(--warning-fg)' : 'var(--border-default)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#eab308' }}>
-              Medium
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-muted)' }}>
+              Medium &amp; Low
             </span>
-            <AlertTriangle style={{ width: 15, height: 15, color: '#eab308' }} />
+            <Info style={{ width: 14, height: 14, color: 'var(--fg-muted)' }} />
           </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#eab308', fontFamily: 'JetBrains Mono, monospace' }}>
-            {sevCounts.medium || 0}
+          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--fg-default)', fontFamily: 'JetBrains Mono, monospace' }}>
+            {(sevCounts.medium || 0) + (sevCounts.low || 0)}
           </div>
-          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Configuration flaws</div>
+          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>
+            {sevCounts.medium || 0} med · {sevCounts.low || 0} low
+          </div>
         </div>
 
-        {/* Low Card */}
-        <div
-          onClick={() => setSeverityFilter(severityFilter === 'low' ? 'all' : 'low')}
-          style={{
-            background: severityFilter === 'low' ? 'rgba(59, 130, 246, 0.15)' : 'var(--card-bg)',
-            border: `1px solid ${severityFilter === 'low' ? '#3b82f6' : 'var(--border-default)'}`,
-            borderRadius: 10,
-            padding: '14px 16px',
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#3b82f6' }}>
-              Low
-            </span>
-            <Info style={{ width: 15, height: 15, color: '#3b82f6' }} />
-          </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#3b82f6', fontFamily: 'JetBrains Mono, monospace' }}>
-            {sevCounts.low || 0}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Minor hardening</div>
-        </div>
-
-        {/* Informational Card */}
-        <div
-          onClick={() => setSeverityFilter(severityFilter === 'info' ? 'all' : 'info')}
-          style={{
-            background: severityFilter === 'info' ? 'rgba(100, 116, 139, 0.15)' : 'var(--card-bg)',
-            border: `1px solid ${severityFilter === 'info' ? '#64748b' : 'var(--border-default)'}`,
-            borderRadius: 10,
-            padding: '14px 16px',
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-muted)' }}>
-              Info
-            </span>
-            <CheckCircle2 style={{ width: 15, height: 15, color: 'var(--fg-muted)' }} />
-          </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--fg-default)', fontFamily: 'JetBrains Mono, monospace' }}>
-            {sevCounts.info || 0}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Recon insights</div>
-        </div>
-
-        {/* Active Vulnerabilities Total */}
         <div
           onClick={() => { setSeverityFilter('all'); setStatusFilter('all'); }}
-          style={{
-            background: 'var(--card-bg)',
-            border: '1px solid var(--border-default)',
-            borderRadius: 10,
-            padding: '14px 16px',
-            cursor: 'pointer',
-          }}
+          className="stat-card clickable"
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#10b981' }}>
-              Total Active
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-muted)' }}>
+              Active Open
             </span>
-            <ShieldCheck style={{ width: 15, height: 15, color: '#10b981' }} />
+            <ShieldCheck style={{ width: 14, height: 14, color: 'var(--success-fg)' }} />
           </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#10b981', fontFamily: 'JetBrains Mono, monospace' }}>
+          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--fg-default)', fontFamily: 'JetBrains Mono, monospace' }}>
             {stats?.active_vulnerabilities ?? (sevCounts.critical + sevCounts.high + sevCounts.medium + sevCounts.low)}
           </div>
-          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Open & Confirmed items</div>
+          <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>Show all severities</div>
         </div>
       </div>
 
@@ -695,7 +619,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
       <Drawer
         isOpen={selectedId !== null}
         onClose={() => setSelectedId(null)}
-        title="Unified Finding Details"
+        title="Forensic Issue Dossier"
         size="xl"
       >
         {activeFinding && (
@@ -771,7 +695,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
             {/* Lifecycle & Status Management Box */}
             <div
               style={{
-                background: 'var(--card-bg)',
+                background: 'var(--bg-subtle)',
                 border: '1px solid var(--border-default)',
                 borderRadius: 10,
                 padding: '16px 18px',
@@ -829,16 +753,30 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
               </div>
             </div>
 
-            {/* Description & Remediation Section */}
+            {/* Bug / Vulnerability & What Should Be Done Section */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-              {/* Description */}
-              <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
+              {/* Bug & Exploit Impact */}
+              <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
                 <h4 style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Description & Impact
+                  Bug / Vulnerability Found &amp; Exploit Impact
                 </h4>
                 <p style={{ fontSize: 13, color: 'var(--fg-default)', lineHeight: 1.6, margin: 0, whiteSpace: 'pre-wrap' }}>
                   {activeFinding.description || 'No detailed description provided.'}
                 </p>
+                {(activeFinding.attack_type || activeFinding.threat_scenario) && (
+                  <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 6, background: 'rgba(245, 158, 11, 0.08)', borderLeft: '3px solid #f59e0b' }}>
+                    {activeFinding.attack_type && (
+                      <div style={{ fontSize: 11, fontWeight: 700, color: '#f59e0b', marginBottom: 3 }}>
+                        Exploit Class: {activeFinding.attack_type}
+                      </div>
+                    )}
+                    {activeFinding.threat_scenario && (
+                      <p style={{ fontSize: 12, color: 'var(--fg-muted)', lineHeight: 1.5, margin: 0 }}>
+                        {activeFinding.threat_scenario}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {activeFinding.impact && activeFinding.impact !== activeFinding.description && (
                   <div style={{ marginTop: 12 }}>
                     <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--fg-muted)' }}>Business Impact:</span>
@@ -849,11 +787,11 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
                 )}
               </div>
 
-              {/* Remediation */}
-              <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
+              {/* Remediation — What Should Be Done */}
+              <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                   <h4 style={{ fontSize: 12, fontWeight: 700, color: 'var(--success-fg)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: 0 }}>
-                    Remediation & Fix Guidance
+                    What Should Be Done (Actionable Fix)
                   </h4>
                   {activeFinding.remediation && (
                     <button
@@ -884,9 +822,9 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
 
             {/* Structured Evidence / Proof of Concept */}
             {activeFinding.evidence && (
-              <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
+              <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
                 <h4 style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Technical Evidence & Detection Artifacts
+                  Forensic Evidence &amp; Detection Artifacts
                 </h4>
                 <div
                   style={{
@@ -911,7 +849,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
 
             {/* Request / Response Details if present */}
             {activeFinding.request && activeFinding.response && (
-              <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
+              <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
                 <h4 style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                   HTTP Request / Response Transaction
                 </h4>
@@ -934,7 +872,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
 
             {/* References */}
             {activeFinding.references && activeFinding.references.length > 0 && (
-              <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
+              <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
                 <h4 style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                   External References & Standards
                 </h4>
@@ -966,7 +904,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
 
             {/* Related Findings */}
             {relatedFindings.length > 0 && (
-              <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
+              <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
                 <h4 style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                   Related Findings on Target
                 </h4>

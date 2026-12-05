@@ -251,14 +251,14 @@ class SecurityReportGenerator:
                 </div>
 
                 <div class="finding-body">
-                    <p><strong>Description:</strong> {desc}</p>
+                    <p><strong>Bug / Vulnerability Found:</strong> {desc}</p>
                     <div class="threat-scenario-box">
-                        <strong style="color: #f59e0b; display: block; margin-bottom: 4px;">⚠️ Theoretical Threat Scenario:</strong>
+                        <strong style="color: #f59e0b; display: block; margin-bottom: 4px;">Exploit Impact &amp; Attack Path:</strong>
                         <p style="margin: 0; color: #fde68a;">{threat_scenario}</p>
                     </div>
                     {evidence_str}
                     <div class="remediation-box">
-                        <strong>Actionable Remediation:</strong>
+                        <strong>What Should Be Done (Actionable Fix):</strong>
                         <p>{remed}</p>
                     </div>
                 </div>
@@ -735,12 +735,12 @@ class SecurityReportGenerator:
         </div>
 
         <!-- Section 5: Remediation Roadmap -->
-        <h3 class="section-title">5. Strategic Remediation Roadmap</h3>
+        <h3 class="section-title">5. What Should Be Done — Prioritized Fix Plan</h3>
         <div style="background: var(--bg-inset); border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px; font-size: 13px;">
             <ol style="padding-left: 20px; line-height: 1.8; color: #cbd5e1;">
-                <li><strong>Immediate (24-48 Hours):</strong> Remediate all {crit_count} Critical severity vulnerabilities and isolate exposed database/administrative ports from the public internet.</li>
-                <li><strong>Near-Term (1-2 Weeks):</strong> Apply security patches for all {high_count} High severity issues, implement strict CORS/CSP header directives, and renew TLS cipher suites.</li>
-                <li><strong>Continuous:</strong> Integrate AttackLens automated unified scans into the continuous delivery pipeline to detect attack surface drift.</li>
+                <li><strong>Immediate Action (Critical — {crit_count} issue(s)):</strong> Patch or isolate all critical exposures (exposed secrets, unauthenticated services, or `.env`/`.git` leaks) immediately and rotate any impacted credentials.</li>
+                <li><strong>Short-Term Fixes (High — {high_count} issue(s)):</strong> Remediate high-severity vulnerabilities, close unnecessary network ports at the firewall, and enforce HTTPS for all sensitive forms and endpoints.</li>
+                <li><strong>Hardening &amp; Controls (Medium/Low — {med_count + low_count} issue(s)):</strong> Enforce strict CSP, HSTS, CORS, anti-CSRF tokens, and secure cookie flags (`HttpOnly`, `Secure`, `SameSite`).</li>
             </ol>
         </div>
 

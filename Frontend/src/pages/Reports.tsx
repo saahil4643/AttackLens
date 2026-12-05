@@ -213,27 +213,11 @@ export const Reports: React.FC<ReportsProps> = ({ setActivePage }) => {
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: 'var(--fg-default)', letterSpacing: '-0.03em' }}>
-              Security Reporting & Audit Deliverables
-            </h1>
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                padding: '3px 8px',
-                borderRadius: 12,
-                background: 'rgba(56, 189, 248, 0.15)',
-                color: '#38bdf8',
-                border: '1px solid rgba(56, 189, 248, 0.3)',
-                textTransform: 'uppercase'
-              }}
-            >
-              ENTERPRISE DELIVERABLES
-            </span>
-          </div>
+          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0, color: 'var(--fg-default)', letterSpacing: '-0.02em' }}>
+            Forensic Reports &amp; Audit Dossiers
+          </h1>
           <p style={{ fontSize: 13, color: 'var(--fg-muted)', margin: '4px 0 0 0' }}>
-            Generate executive briefings, technical pentest deliverables, perimeter mapping audits, and compliance documentation.
+            Compile verified critical issues, evidence artifacts, and remediation plans into formal PDF or HTML dossiers.
           </p>
         </div>
 
@@ -242,58 +226,40 @@ export const Reports: React.FC<ReportsProps> = ({ setActivePage }) => {
             setLoading(true);
             fetchReportsAndTargets();
           }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '8px 14px',
-            borderRadius: 6,
-            border: '1px solid var(--border-default)',
-            background: 'var(--bg-subtle)',
-            color: 'var(--fg-default)',
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer'
-          }}
+          className="btn btn-default"
         >
-          <RefreshCw style={{ width: 14, height: 14 }} />
-          Refresh Archives
+          <RefreshCw style={{ width: 13, height: 13 }} />
+          Refresh
         </button>
       </div>
 
-      {/* Row 1: Reporting KPI Bar */}
+      {/* Summary Strip */}
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: 14
+          gap: 12
         }}
       >
-        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 8, padding: '16px 18px' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase' }}>Total Reports Generated</div>
-          <div style={{ fontSize: 28, fontWeight: 900, color: 'var(--fg-default)', marginTop: 4 }}>{reports.length}</div>
-          <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>Archived deliverables</div>
+        <div className="stat-card">
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--fg-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Generated Dossiers</div>
+          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--fg-default)', marginTop: 6 }}>{reports.length}</div>
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>Archived forensic deliverables</div>
         </div>
 
-        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 8, padding: '16px 18px' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase' }}>Audited Targets Scope</div>
-          <div style={{ fontSize: 28, fontWeight: 900, color: '#38bdf8', marginTop: 4 }}>{Math.max(1, targets.length)}</div>
-          <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>Scanned host boundaries</div>
+        <div className="stat-card">
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--fg-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Audited Targets</div>
+          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--fg-default)', marginTop: 6 }}>{Math.max(1, targets.length)}</div>
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>Scoped host boundaries</div>
         </div>
 
-        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 8, padding: '16px 18px' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase' }}>Standard Export Formats</div>
-          <div style={{ fontSize: 28, fontWeight: 900, color: '#34d399', marginTop: 4 }}>PDF & HTML</div>
-          <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>Print-ready & web-native</div>
-        </div>
-
-        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 8, padding: '16px 18px' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase' }}>Latest Security Audit</div>
-          <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--fg-default)', marginTop: 8 }}>
-            {reports.length > 0 ? new Date(reports[0].created_at || reports[0].generatedAt || Date.now()).toLocaleDateString() : 'Ready to generate'}
+        <div className="stat-card">
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--fg-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Latest Dossier</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--fg-default)', marginTop: 10 }}>
+            {reports.length > 0 ? new Date(reports[0].created_at || reports[0].generatedAt || Date.now()).toLocaleDateString() : 'Ready to compile'}
           </div>
-          <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
-            {reports.length > 0 ? (reports[0].report_type || reports[0].type || 'Executive').toUpperCase() : 'No audits yet'}
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 4 }}>
+            {reports.length > 0 ? (reports[0].report_type || reports[0].type || 'Executive').toUpperCase() : 'PDF & HTML export ready'}
           </div>
         </div>
       </div>
@@ -487,31 +453,18 @@ export const Reports: React.FC<ReportsProps> = ({ setActivePage }) => {
             <button
               type="submit"
               disabled={generating}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '10px 24px',
-                borderRadius: 6,
-                border: 'none',
-                background: 'linear-gradient(135deg, #1f6feb 0%, #8957e5 100%)',
-                color: '#ffffff',
-                fontSize: 13,
-                fontWeight: 700,
-                cursor: generating ? 'not-allowed' : 'pointer',
-                boxShadow: '0 0 14px rgba(31, 111, 235, 0.4)',
-                transition: 'all 0.15s ease'
-              }}
+              className="btn btn-primary"
+              style={{ padding: '9px 20px', fontSize: 13 }}
             >
               {generating ? (
                 <>
-                  <RefreshCw style={{ width: 15, height: 15, animation: 'spin 1s linear infinite' }} />
-                  Compiling Security Telemetry & Rendering...
+                  <RefreshCw style={{ width: 14, height: 14, animation: 'spin 1s linear infinite' }} />
+                  Compiling Forensic Dossier...
                 </>
               ) : (
                 <>
-                  <Sparkles style={{ width: 15, height: 15 }} />
-                  Generate Security Deliverable
+                  <FileText style={{ width: 14, height: 14 }} />
+                  Generate Forensic Report
                 </>
               )}
             </button>

@@ -183,6 +183,38 @@ class FindingsEngine:
                 "threat_scenario": "Unescaped user input rendered in the browser DOM allows adversaries to inject arbitrary JavaScript, hijack sessions, and manipulate page contents."
             }
 
+        # 12. Exposed Secrets / .env / .git / Backup Files
+        if ".env" in combined or ".git" in combined or "heapdump" in combined or "backup" in combined:
+            return {
+                "attack_type": "Sensitive Credential & Source Code Exposure",
+                "attack_vector": "Direct Unauthenticated File / Metadata Retrieval",
+                "threat_scenario": "Attackers download exposed environment files, git history, or memory dumps to extract database passwords, JWT secrets, cloud keys, and proprietary source code for full compromise."
+            }
+
+        # 13. Exposed Network Databases / Unauthenticated Daemons (Redis, MongoDB, MySQL, Postgres, Elasticsearch, SMB, RDP)
+        if any(k in combined for k in ("redis", "mongodb", "mysql", "postgresql", "elasticsearch", "mssql", "oracle", "telnet", "ftp", "rdp", "vnc", "smb")):
+            return {
+                "attack_type": "Exposed Network Service / Unauthenticated Data Access",
+                "attack_vector": "Direct Perimeter TCP Port Exploitation",
+                "threat_scenario": "An attacker connects directly to the exposed network service to dump records, execute unauthorized commands (e.g. Redis RCE / flush), brute-force credentials, or pivot deeper into the host."
+            }
+
+        # 14. Weak TLS / SSL / Certificate Validation
+        if any(k in combined for k in ("tls", "ssl", "cipher", "certificate", "poodle", "heartbleed", "cwe-295", "cwe-326", "cwe-327")):
+            return {
+                "attack_type": "Cryptographic Downgrade & Traffic Interception",
+                "attack_vector": "Weak TLS Protocol / Cipher Exploitation",
+                "threat_scenario": "An active network attacker exploits deprecated SSL/TLS versions, weak ciphers, or untrusted certificates to decrypt or tamper with encrypted communications."
+            }
+
+        # 15. Unauthenticated / Broken API Authorization (CWE-306 / CWE-639 / GraphQL)
+        if any(k in combined for k in ("cwe-306", "cwe-639", "idor", "bola", "graphql", "unauthenticated")):
+            return {
+                "attack_type": "Broken Access Control & API Exploitation",
+                "attack_vector": "Unauthenticated API Access / Parameter Manipulation",
+                "threat_scenario": "Attackers invoke sensitive API routes without valid authentication or alter object identifiers to read/modify other users' private records."
+            }
+
         # Default fallback
         return {
             "attack_type": "Security Configuration & Access Control Weakness",

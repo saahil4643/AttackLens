@@ -882,6 +882,89 @@ class EndToEndPipelineAndHardeningTestCase(TestCase):
         r5 = self.client.get(f"/api/reports/{uuid.uuid4()}/")
         self.assertEqual(r5.status_code, 404)
 
+    def test_codebase_analysis_skipped_when_no_code_present(self):
+        scan_rec = UnifiedScanRecord.objects.create(
+            target="https://example.com",
+            scan_profile="quick",
+            status="PENDING",
+            active_modules=["codebase-analysis"],
+        )
+        orchestrator = UnifiedScanOrchestrator(
+            scan_record_id=str(scan_rec.id),
+            target="https://example.com",
+            active_module_ids=["codebase-analysis"],
+            codebase_source_type="path",
+            codebase_path="",
+        )
+        res = orchestrator.run()
+        self.assertEqual(res["status"], "COMPLETED")
+        self.assertEqual(res["findings"], [])
+        self.assertEqual(res["module_statuses"]["codebase-analysis"]["status"], "skipped")
+        self.assertEqual(res["overall_score"], 100)
+
+    def test_info_findings_do_not_inflate_risk_score(self):
+        from .services.risk_engine import RiskScoringEngine
+
+        FindingsEngine.ingest_finding(
+            {
+                "title": "API Rate-Limiting Headers Observed",
+                "severity": "info",
+                "cvss": 0.0,
+            },
+            "api-analysis",
+            "clean.example.com",
+        )
+        profile = RiskScoringEngine.calculate_target_risk("clean.example.com")
+        self.assertEqual(profile["overall_risk_score"], 0.0)
+        self.assertEqual(profile["posture_score"], 100.0)
+        self.assertEqual(profile["grade"], "A")
+
+    def test_realistic_tiered_scoring_and_report_exploit_sections(self):
+        from .services.risk_engine import RiskScoringEngine
+        from .services.report_generator import SecurityReportGenerator
+
+        # Many low header-hygiene issues alone must NOT escalate to High/Critical
+        for i in range(10):
+            FindingsEngine.ingest_finding(
+                {
+                    "title": f"Minor Header Hardening {i}",
+                    "severity": "low",
+                    "cvss": 2.6,
+                    "description": f"Missing hardening header {i}",
+                    "remediation": f"Add header {i}",
+                },
+                "security-config",
+                "low-only.example.com",
+            )
+        low_profile = RiskScoringEngine.calculate_target_risk("low-only.example.com")
+        self.assertLess(low_profile["overall_risk_score"], 45.0)
+        self.assertNotIn(low_profile["risk_level"], ["High", "Critical"])
+
+        # Active critical finding must score in Critical tier (>= 78, Grade F)
+        FindingsEngine.ingest_finding(
+            {
+                "title": "Exposed Environment Secrets File (/.env)",
+                "severity": "critical",
+                "cvss": 9.1,
+                "cwe": "CWE-200",
+                "description": "Live probe confirmed unauthenticated /.env access.",
+                "remediation": "Remove .env from web root and rotate credentials.",
+            },
+            "endpoints",
+            "crit.example.com",
+        )
+        crit_profile = RiskScoringEngine.calculate_target_risk("crit.example.com")
+        self.assertGreaterEqual(crit_profile["overall_risk_score"], 78.0)
+        self.assertEqual(crit_profile["risk_level"], "Critical")
+        self.assertEqual(crit_profile["grade"], "F")
+
+        report = SecurityReportGenerator.generate_report(target="crit.example.com", report_type="technical", format_type="pdf")
+        self.assertIn("Bug / Vulnerability Found:", report.html_content)
+        self.assertIn("Exploit Impact &amp; Attack Path:", report.html_content)
+        self.assertIn("What Should Be Done (Actionable Fix):", report.html_content)
+
+
+
 
 
 

@@ -25,6 +25,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List, Optional, Callable
 
+import requests
 from django.utils import timezone
 
 from .findings_engine import FindingsEngine
@@ -280,6 +281,23 @@ class UnifiedScanOrchestrator:
             mod_meta = MODULE_METADATA.get(module_id, {"name": module_id, "short_name": module_id})
             mod_name = mod_meta["short_name"]
 
+            # Skip codebase-analysis cleanly when no source path or ZIP archive was provided
+            if module_id == "codebase-analysis":
+                has_zip = self.codebase_source_type == "zip" and bool(self.uploaded_zip_bytes)
+                has_path = bool(self.codebase_path and self.codebase_path.strip())
+                if not has_zip and not has_path:
+                    self.module_statuses[module_id]["status"] = "skipped"
+                    self.module_statuses[module_id]["progress_percent"] = 100
+                    self.module_statuses[module_id]["current_step"] = "Skipped — no source code provided"
+                    self.module_statuses[module_id]["summary_text"] = "No source code provided (live target scan only)"
+                    self.emit_event(
+                        "module_complete", module_id, mod_name, "info",
+                        "Skipped [Codebase Security (SAST)]: no source path or archive provided."
+                    )
+                    curr_progress = int(((index + 1) / max(1, total_active)) * 100)
+                    self.update_db_record(status="RUNNING", progress_percent=curr_progress, current_module_id=module_id)
+                    continue
+
             # Update module state to running
             self.module_statuses[module_id]["status"] = "running"
             self.module_statuses[module_id]["current_step"] = "Executing security engine..."
@@ -379,6 +397,54 @@ class UnifiedScanOrchestrator:
             "logs": self.logs
         }
 
+    # ─── Normalization Helpers ──────────────────────────────────────────────────
+
+    @staticmethod
+    def _normalize_confidence(val: Any) -> str:
+        if isinstance(val, str) and val.lower() in ("certain", "firm", "tentative"):
+            return val.lower()
+        try:
+            num = float(val)
+            if num >= 0.9:
+                return "certain"
+            if num >= 0.7:
+                return "firm"
+            return "tentative"
+        except (TypeError, ValueError):
+            return "firm"
+
+    @staticmethod
+    def _default_cvss_for_severity(severity: str) -> float:
+        return {
+            "critical": 9.1,
+            "high": 7.5,
+            "medium": 5.3,
+            "low": 3.1,
+            "info": 0.0,
+        }.get((severity or "medium").lower(), 5.0)
+
+    @staticmethod
+    def _cwe_for_category(category: str, default: str = "CWE-693") -> str:
+        cat = (category or "").lower()
+        return {
+            "security_headers": "CWE-693",
+            "cookies": "CWE-614",
+            "cors": "CWE-942",
+            "https": "CWE-319",
+            "redirects": "CWE-319",
+            "http_methods": "CWE-749",
+            "information_disclosure": "CWE-200",
+            "certificate": "CWE-295",
+            "protocol": "CWE-326",
+            "cipher": "CWE-327",
+            "tls": "CWE-326",
+            "authentication": "CWE-306",
+            "rate_limiting": "CWE-770",
+            "graphql": "CWE-200",
+            "api_documentation": "CWE-200",
+            "deprecated_version": "CWE-1104",
+        }.get(cat, default)
+
     # ─── Individual Module Execution Handlers ───────────────────────────────────
 
     def _execute_single_module(self, module_id: str) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -438,8 +504,57 @@ class UnifiedScanOrchestrator:
                     open_ports.append(p)
 
         open_ports.sort()
+
+        # Live non-destructive banner grabbing & unauthenticated service verification
+        banners: Dict[int, str] = {}
+        unauth_services: Dict[int, str] = {}
+
+        def _grab_banner(port_num: int) -> tuple[int, str, str]:
+            banner_txt = ""
+            unauth_info = ""
+            family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+            try:
+                with socket.socket(family, socket.SOCK_STREAM) as s:
+                    s.settimeout(1.2)
+                    s.connect((ip, port_num))
+                    if port_num == 6379:
+                        s.sendall(b"PING\r\n")
+                        resp = s.recv(256).decode("utf-8", errors="ignore").strip()
+                        banner_txt = resp[:120]
+                        if "+PONG" in resp:
+                            unauth_info = "Redis responded +PONG without authentication"
+                    elif port_num == 9200:
+                        s.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                        resp = s.recv(512).decode("utf-8", errors="ignore")
+                        banner_txt = resp.splitlines()[0][:120] if resp else ""
+                        if "cluster_name" in resp:
+                            unauth_info = "Elasticsearch cluster metadata accessible without authentication"
+                    elif port_num in (21, 22, 23, 25, 110, 143, 3306, 5432, 27017):
+                        try:
+                            resp = s.recv(256).decode("utf-8", errors="ignore").strip()
+                            banner_txt = "".join(ch if 32 <= ord(ch) <= 126 else " " for ch in resp)[:120].strip()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            return port_num, banner_txt, unauth_info
+
+        banner_targets = [p for p in open_ports if p in (21, 22, 23, 25, 110, 143, 3306, 5432, 6379, 9200, 27017)]
+        if banner_targets:
+            with ThreadPoolExecutor(max_workers=min(8, len(banner_targets))) as b_exec:
+                for p_num, b_txt, u_txt in b_exec.map(_grab_banner, banner_targets):
+                    if b_txt:
+                        banners[p_num] = b_txt
+                    if u_txt:
+                        unauth_services[p_num] = u_txt
+
         port_details = [
-            {"port": p, "service": COMMON_PORTS.get(p, "UNKNOWN"), "status": "open"}
+            {
+                "port": p,
+                "service": COMMON_PORTS.get(p, "UNKNOWN"),
+                "status": "open",
+                **({"banner": banners[p]} if p in banners else {}),
+            }
             for p in open_ports
         ]
 
@@ -455,30 +570,56 @@ class UnifiedScanOrchestrator:
         }
 
         findings = []
-        # Flag sensitive / risky exposed ports
+        # Flag live exposed sensitive / administrative network ports
         risky_ports = {
-            21: ("Exposed FTP Port (21/TCP)", "Cleartext FTP protocol allows credential interception.", "CWE-319", 6.5, "high"),
-            23: ("Exposed Telnet Port (23/TCP)", "Unencrypted remote terminal service detected.", "CWE-319", 7.5, "high"),
-            3306: ("Exposed MySQL Database Port (3306/TCP)", "Direct database listener open to network perimeter.", "CWE-284", 6.8, "medium"),
-            5432: ("Exposed PostgreSQL Port (5432/TCP)", "Database listener accessible from external network.", "CWE-284", 6.8, "medium"),
-            6379: ("Exposed Redis Key-Value Store (6379/TCP)", "Redis service exposed without perimeter firewall.", "CWE-284", 7.2, "high"),
-            27017: ("Exposed MongoDB Service (27017/TCP)", "NoSQL database listening on network interface.", "CWE-284", 7.2, "high"),
+            21: ("Exposed FTP Port (21/TCP)", "Cleartext FTP service accepts unencrypted connections, allowing credential sniffing and anonymous file probing.", "CWE-319", 6.5, "high", "Disable FTP and migrate transfers to SFTP (SSH) or FTPS, and block port 21 on external firewalls."),
+            23: ("Exposed Telnet Port (23/TCP)", "Unencrypted remote shell listener enables credential interception and brute-force attacks.", "CWE-319", 7.5, "high", "Disable the Telnet daemon immediately, switch administration to key-based SSH, and close port 23."),
+            445: ("Exposed SMB Service (445/TCP)", "SMB file sharing port is reachable externally, exposing shares and SMB relay / RCE attack vectors.", "CWE-284", 7.5, "high", "Block TCP 445 at the perimeter firewall and restrict SMB strictly to internal VPN subnets."),
+            1433: ("Exposed Microsoft SQL Server Port (1433/TCP)", "Database listener is directly reachable on the network, exposing sa/login brute-forcing and data exfiltration.", "CWE-284", 6.5, "medium", "Bind MSSQL to private VPC interfaces only and enforce firewall allowlists."),
+            1521: ("Exposed Oracle Database Port (1521/TCP)", "Database listener is directly reachable on the network interface.", "CWE-284", 6.5, "medium", "Restrict port 1521 to trusted application servers via network security groups."),
+            3306: ("Exposed MySQL Database Port (3306/TCP)", "MySQL listener is directly exposed to network connections, allowing brute-force and DB exploit attempts.", "CWE-284", 6.8, "medium", "Set bind-address=127.0.0.1 in my.cnf or restrict TCP 3306 to application hosts via firewall."),
+            3389: ("Exposed RDP Remote Desktop Port (3389/TCP)", "Remote Desktop interface is publicly reachable, inviting credential stuffing and BlueKeep-style exploits.", "CWE-284", 7.2, "high", "Place RDP behind a VPN or bastion gateway, enable Network Level Authentication (NLA), and block public 3389."),
+            5432: ("Exposed PostgreSQL Port (5432/TCP)", "PostgreSQL database listener is reachable externally, exposing pg_hba authentication to network attackers.", "CWE-284", 6.8, "medium", "Configure listen_addresses = 'localhost' in postgresql.conf and firewall TCP 5432."),
+            5900: ("Exposed VNC Remote Desktop Port (5900/TCP)", "VNC remote desktop service exposes graphical control and weak VNC password brute-forcing.", "CWE-284", 7.5, "high", "Disable direct external VNC access and tunnel VNC strictly over SSH or VPN."),
+            6379: ("Exposed Redis Key-Value Store (6379/TCP)", "Redis listener is exposed on the network; unauthenticated access can leak all cached keys/sessions or write SSH keys/crontabs.", "CWE-284", 7.5, "high", "Set bind 127.0.0.1, enable requirepass / ACLs in redis.conf, and block TCP 6379 externally."),
+            9200: ("Exposed Elasticsearch API Port (9200/TCP)", "Elasticsearch HTTP REST API is reachable externally, allowing index enumeration and data exfiltration.", "CWE-284", 7.5, "high", "Bind Elasticsearch to private interfaces, enable X-Pack TLS/authentication, and block public 9200."),
+            27017: ("Exposed MongoDB Service (27017/TCP)", "MongoDB listener is exposed to the network, risking unauthenticated collection dumps or ransomware wipe.", "CWE-284", 7.5, "high", "Set net.bindIp to 127.0.0.1, enable authorization in mongod.conf, and block TCP 27017 at the firewall."),
         }
 
         for p in open_ports:
             if p in risky_ports:
-                title, desc, cwe, cvss, sev = risky_ports[p]
+                title, desc, cwe, cvss, sev, fix = risky_ports[p]
+                if p in unauth_services:
+                    sev = "critical"
+                    cvss = 9.8 if p == 6379 else 9.1
+                    cwe = "CWE-306"
+                    title = f"Unauthenticated {COMMON_PORTS.get(p, 'Service')} Exposed ({p}/TCP)"
+                    desc = f"Live probe verified {unauth_services[p]}. Any remote client can read/modify stored data without credentials."
+
+                ev: Dict[str, Any] = {
+                    "ip": ip,
+                    "port": p,
+                    "service": COMMON_PORTS.get(p, "UNKNOWN"),
+                    "state": "open",
+                }
+                if p in banners:
+                    ev["banner"] = banners[p]
+                if p in unauth_services:
+                    ev["verification"] = unauth_services[p]
+
                 findings.append({
                     "id": f"port-{p}-{int(time.time())}",
                     "moduleId": "ports",
                     "moduleName": "Port Scanner",
                     "title": title,
                     "severity": sev,
+                    "confidence": "certain",
                     "cvss": cvss,
                     "cwe": cwe,
                     "location": f"{self.cleaned_target}:{p}",
+                    "evidence": ev,
                     "description": desc,
-                    "remediation": f"Restrict access to port {p} via host firewall or bind listener strictly to localhost (127.0.0.1)."
+                    "remediation": fix,
                 })
 
         return result, findings
@@ -492,42 +633,73 @@ class UnifiedScanOrchestrator:
         result = perform_http_detection(target_info)
         findings = []
 
-        # Analyze HTTP inspector security findings
+        # Analyze live HTTP inspector findings
         if result.get("reachable"):
             sec_headers = result.get("security_headers", {})
-            if not sec_headers.get("Strict-Transport-Security", {}).get("present") and result.get("protocol") == "HTTP":
+            final_url = result.get("final_url") or self.target
+            protocol = (result.get("protocol") or "").upper()
+            is_loopback = self.cleaned_target in ("127.0.0.1", "localhost", "::1")
+
+            if protocol == "HTTP":
+                findings.append({
+                    "id": f"http-cleartext-{int(time.time())}",
+                    "moduleId": "http",
+                    "moduleName": "HTTP Inspector",
+                    "title": "Unencrypted HTTP Transport Without HTTPS Upgrade",
+                    "severity": "low" if is_loopback else "medium",
+                    "confidence": "certain",
+                    "cvss": 3.7 if is_loopback else 5.3,
+                    "cwe": "CWE-319",
+                    "location": final_url,
+                    "evidence": {
+                        "final_url": final_url,
+                        "protocol": protocol,
+                        "status_code": result.get("status_code"),
+                    },
+                    "description": "Target serves content over plaintext HTTP without redirecting to HTTPS.",
+                    "remediation": "Redirect all HTTP requests to HTTPS (301/308) and enable Strict-Transport-Security (HSTS)."
+                })
+            elif not sec_headers.get("Strict-Transport-Security", {}).get("present"):
                 findings.append({
                     "id": f"http-hsts-{int(time.time())}",
                     "moduleId": "http",
                     "moduleName": "HTTP Inspector",
-                    "title": "Missing Strict-Transport-Security (HSTS) on HTTP Listener",
+                    "title": "Missing Strict-Transport-Security (HSTS) Header",
                     "severity": "low",
+                    "confidence": "certain",
                     "cvss": 3.7,
                     "cwe": "CWE-319",
-                    "location": result.get("final_url") or self.target,
-                    "description": "The web service does not enforce HTTPS communication via HSTS response header.",
-                    "remediation": "Add Strict-Transport-Security: max-age=31536000; includeSubDomains header and enforce HTTPS redirection."
+                    "location": final_url,
+                    "evidence": {
+                        "final_url": final_url,
+                        "protocol": protocol,
+                        "header_missing": "Strict-Transport-Security",
+                    },
+                    "description": "HTTPS response omits Strict-Transport-Security, leaving clients vulnerable to first-hop SSL stripping.",
+                    "remediation": "Configure Strict-Transport-Security: max-age=31536000; includeSubDomains."
                 })
 
             server_header = result.get("server")
-            if server_header and any(char.isdigit() for char in server_header):
+            if server_header and server_header != "Undisclosed" and any(char.isdigit() for char in server_header):
                 findings.append({
                     "id": f"http-banner-{int(time.time())}",
                     "moduleId": "http",
                     "moduleName": "HTTP Inspector",
                     "title": f"Web Server Version Disclosure ({server_header})",
                     "severity": "low",
+                    "confidence": "certain",
                     "cvss": 2.6,
                     "cwe": "CWE-200",
-                    "location": result.get("final_url") or self.target,
+                    "location": final_url,
+                    "evidence": {"server_header": server_header, "status_code": result.get("status_code")},
                     "description": f"Detailed server software version banner leaked in HTTP response: '{server_header}'.",
-                    "remediation": "Configure server (e.g. server_tokens off in Nginx) to suppress precise version numbers."
+                    "remediation": "Configure web server (e.g. server_tokens off in Nginx) to suppress precise version numbers."
                 })
 
         return result, findings
 
     def _run_endpoint_discovery(self) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
-        """Executes Endpoint & Route Discovery."""
+        """Executes Endpoint & Route Discovery and verifies live HTTP status before flagging."""
         target_info, _ = parse_http_target(self.target)
         if not target_info:
             target_info = {"raw_target": self.target, "hostname": self.cleaned_target, "scheme": "http", "path": "/"}
@@ -536,27 +708,113 @@ class UnifiedScanOrchestrator:
         result = crawl_target_endpoints(target_info, max_pages=max_pages)
         findings = []
 
-        # Detect sensitive endpoints
         discovered_eps = result.get("discovered_endpoints", [])
-        sensitive_keywords = ["/admin", "/debug", "/.env", "/.git", "/api/schema", "/swagger", "/actuator", "/metrics"]
+        sensitive_rules = [
+            ("/.env", "Exposed Environment Secrets File (/.env)", "critical", 9.1, "CWE-200", "Remove .env from web root, block dotfiles (location ~ /\\. { deny all; }), and rotate any exposed API keys or database credentials."),
+            ("/.git/head", "Exposed Git Repository Metadata (/.git/HEAD)", "high", 7.5, "CWE-200", "Block access to .git directories in web server config and remove .git from deployed artifacts."),
+            ("/.git/config", "Exposed Git Configuration (/.git/config)", "high", 7.5, "CWE-200", "Block access to .git directories in web server config and rotate any repository tokens."),
+            ("/phpinfo.php", "Exposed PHP Diagnostic Page (/phpinfo.php)", "medium", 5.3, "CWE-200", "Delete phpinfo.php from production servers to prevent environment and extension leakage."),
+            ("/server-status", "Exposed Apache Server Status (/server-status)", "medium", 5.3, "CWE-200", "Restrict mod_status /server-status to localhost or disable it in production."),
+            ("/actuator/env", "Exposed Spring Boot Actuator Environment (/actuator/env)", "high", 7.5, "CWE-200", "Disable sensitive actuator endpoints or protect /actuator/** behind admin authentication."),
+            ("/debug", "Exposed Debug Endpoint (/debug)", "medium", 5.3, "CWE-489", "Disable debug endpoints in production builds and require authentication."),
+            ("/swagger", "Exposed Swagger API Documentation", "low", 3.1, "CWE-200", "Restrict interactive API documentation to internal networks or authenticated developers."),
+            ("/openapi", "Exposed OpenAPI Schema Documentation", "low", 3.1, "CWE-200", "Restrict OpenAPI schema routes in production if endpoints are internal."),
+            ("/api/schema", "Exposed API Schema Endpoint", "low", 3.1, "CWE-200", "Require authentication on API schema endpoints for non-public APIs."),
+            ("/actuator", "Exposed Management Actuator Endpoint", "medium", 5.3, "CWE-200", "Expose only /actuator/health publicly and lock down all other management endpoints."),
+            ("/metrics", "Exposed Operational Metrics Endpoint (/metrics)", "low", 3.7, "CWE-200", "Bind metrics endpoints to an internal monitoring network or require bearer token auth."),
+            ("/admin", "Publicly Reachable Administrative Interface (/admin)", "info", 0.0, "CWE-200", "Restrict administrative portals via VPN/IP allowlist and enforce MFA."),
+        ]
 
+        checked_urls = set()
         for ep in discovered_eps:
-            url_str = ep.get("url", "") if isinstance(ep, dict) else str(ep)
-            for kw in sensitive_keywords:
-                if kw in url_str.lower():
-                    findings.append({
-                        "id": f"ep-sens-{abs(hash(url_str)) % 100000}",
-                        "moduleId": "endpoints",
-                        "moduleName": "Endpoint Discovery",
-                        "title": f"Potentially Sensitive Endpoint Discovered: {kw}",
-                        "severity": "medium" if kw in ("/.env", "/.git", "/debug") else "info",
-                        "cvss": 5.3 if kw in ("/.env", "/.git") else 0.0,
-                        "cwe": "CWE-200",
-                        "location": url_str,
-                        "description": f"Automated crawler discovered exposed sensitive route ({url_str}).",
-                        "remediation": "Ensure administrative, debug, and metadata routes require authentication or are blocked in production."
-                    })
+            if not isinstance(ep, dict):
+                url_str = str(ep)
+                status_code = None
+            else:
+                url_str = ep.get("url", "")
+                status_code = ep.get("status_code")
+
+            if not url_str or url_str in checked_urls:
+                continue
+
+            url_lower = url_str.lower()
+            matched_rule = None
+            for kw, title, sev, cvss, cwe, fix in sensitive_rules:
+                if kw in url_lower:
+                    matched_rule = (kw, title, sev, cvss, cwe, fix)
                     break
+
+            if not matched_rule:
+                continue
+
+            checked_urls.add(url_str)
+            kw, title, sev, cvss, cwe, fix = matched_rule
+
+            # Verify live HTTP status and content signature (prevents SPA soft-200 HTML false positives)
+            content_type = ""
+            body_sample = ""
+            try:
+                probe_resp = requests.get(url_str, timeout=3.5, allow_redirects=False, verify=False)
+                status_code = probe_resp.status_code
+                content_type = probe_resp.headers.get("Content-Type", "").lower()
+                body_sample = (probe_resp.text or "")[:1000]
+            except Exception:
+                if status_code is None:
+                    continue
+
+            if status_code in (404, 410) or status_code >= 500:
+                continue
+
+            # Guard against SPA catch-all HTML responses returning 200 for nonexistent files
+            is_html_fallback = "text/html" in content_type or body_sample.lstrip().lower().startswith(("<!doctype html", "<html"))
+            if kw == "/.env":
+                if status_code == 200 and (is_html_fallback or "=" not in body_sample):
+                    continue
+            elif kw == "/.git/head":
+                if status_code == 200 and "ref:" not in body_sample.lower():
+                    continue
+            elif kw == "/.git/config":
+                if status_code == 200 and "[core]" not in body_sample.lower():
+                    continue
+            elif kw == "/phpinfo.php":
+                if status_code == 200 and "php version" not in body_sample.lower():
+                    continue
+            elif kw in ("/actuator/env", "/swagger.json", "/openapi.json", "/api/schema"):
+                if status_code == 200 and is_html_fallback and "swagger" not in body_sample.lower() and "openapi" not in body_sample.lower():
+                    continue
+
+            if status_code in (401, 403):
+                sev = "info"
+                cvss = 0.0
+                title = f"Auth-Protected Sensitive Route Detected: {kw} (HTTP {status_code})"
+                desc = f"Endpoint {url_str} returned HTTP {status_code}, confirming authentication/access control is enforced."
+            elif status_code in (301, 302, 307, 308):
+                sev = "info"
+                cvss = 0.0
+                title = f"Sensitive Route Redirects: {kw} (HTTP {status_code})"
+                desc = f"Request to {url_str} returned HTTP {status_code} redirect."
+            else:
+                desc = f"Live probe confirmed unauthenticated accessible route {url_str} returning HTTP {status_code} ({content_type or 'raw'})."
+
+            findings.append({
+                "id": f"ep-sens-{abs(hash(url_str)) % 100000}",
+                "moduleId": "endpoints",
+                "moduleName": "Endpoint Discovery",
+                "title": title,
+                "severity": sev,
+                "confidence": "certain",
+                "cvss": cvss,
+                "cwe": cwe,
+                "location": url_str,
+                "evidence": {
+                    "url": url_str,
+                    "http_status": status_code,
+                    "content_type": content_type or "unspecified",
+                    "matched_pattern": kw,
+                },
+                "description": desc,
+                "remediation": fix,
+            })
 
         return result, findings
 
@@ -566,20 +824,82 @@ class UnifiedScanOrchestrator:
         result = analyze_web_application_attack_surface(self.target, max_crawl_pages=max_pages)
         findings = []
 
-        # Extract vulnerabilities and findings from engine result
-        raw_findings = result.get("findings", [])
-        for f in raw_findings:
+        # Extract real issues from observations and crawled forms
+        for obs in result.get("observations", []):
+            obs_type = obs.get("type", "")
+            if obs_type == "session_cookie_flags":
+                findings.append({
+                    "id": f"as-cookie-{int(time.time())}",
+                    "moduleId": "attack-surface",
+                    "moduleName": "Web App Analysis",
+                    "title": obs.get("title") or "Session Cookies Missing Recommended Security Flags",
+                    "severity": (obs.get("severity") or "low").lower(),
+                    "confidence": "certain",
+                    "cvss": 3.7,
+                    "cwe": "CWE-614",
+                    "location": result.get("cleaned_target") or self.target,
+                    "evidence": {"observation_type": obs_type, "details": obs.get("description")},
+                    "description": obs.get("description") or "Session cookie missing Secure or HttpOnly flags.",
+                    "remediation": "Set Secure, HttpOnly, and SameSite attributes on all session cookies."
+                })
+
+        # Check live crawled forms for cleartext password transmission and missing CSRF tokens
+        csrf_keywords = ("csrf", "_token", "authenticity_token", "xsrf", "anti-forgery", "verificationtoken")
+        for form in result.get("forms", []):
+            action = str(form.get("action") or "")
+            method = str(form.get("method") or "GET").upper()
+            inputs = form.get("input_names") or []
+            has_password = any("pass" in str(inp).lower() for inp in inputs)
+            if has_password and action.lower().startswith("http://"):
+                findings.append({
+                    "id": f"as-cleartext-form-{abs(hash(action)) % 100000}",
+                    "moduleId": "attack-surface",
+                    "moduleName": "Web App Analysis",
+                    "title": "Password Form Submits Over Unencrypted HTTP",
+                    "severity": "high",
+                    "confidence": "certain",
+                    "cvss": 7.5,
+                    "cwe": "CWE-319",
+                    "location": action,
+                    "evidence": {"form_action": action, "method": method, "inputs": inputs},
+                    "description": f"HTML form containing a password field submits credentials in cleartext over HTTP to {action}.",
+                    "remediation": "Serve all authentication pages over HTTPS and update the form action to use https://."
+                })
+
+            if method == "POST" and inputs:
+                has_csrf = any(any(ck in str(inp).lower() for ck in csrf_keywords) for inp in inputs)
+                if not has_csrf:
+                    findings.append({
+                        "id": f"as-csrf-form-{abs(hash(action)) % 100000}",
+                        "moduleId": "attack-surface",
+                        "moduleName": "Web App Analysis",
+                        "title": f"POST Form Missing Anti-CSRF Token ({action})",
+                        "severity": "medium",
+                        "confidence": "firm",
+                        "cvss": 5.4,
+                        "cwe": "CWE-352",
+                        "location": action,
+                        "evidence": {"form_action": action, "method": method, "input_names": inputs[:12]},
+                        "description": f"State-changing POST form targeting {action} does not include an anti-CSRF token field, potentially allowing cross-site request forgery if cookie auth is used.",
+                        "remediation": "Include a cryptographically random per-session CSRF token in every state-changing POST form and set SameSite=Lax/Strict on session cookies."
+                    })
+
+        # Also preserve explicit findings if returned by analyzer
+        for f in result.get("findings", []):
+            sev = (f.get("severity") or "medium").lower()
             findings.append({
                 "id": f.get("id") or f"as-{int(time.time())}-{len(findings)}",
                 "moduleId": "attack-surface",
                 "moduleName": "Web App Analysis",
                 "title": f.get("title") or "Web Application Attack Vector Identified",
-                "severity": (f.get("severity") or "medium").lower(),
-                "cvss": float(f.get("cvss_score") or f.get("cvss") or 5.0),
+                "severity": sev,
+                "confidence": self._normalize_confidence(f.get("confidence", "firm")),
+                "cvss": float(f.get("cvss_score") or f.get("cvss") or self._default_cvss_for_severity(sev)),
                 "cwe": f.get("cwe") or "CWE-20",
                 "location": f.get("location") or f.get("url") or self.target,
+                "evidence": f.get("evidence") or {},
                 "description": f.get("description") or "Input or form attack surface detected.",
-                "remediation": f.get("remediation") or "Validate and sanitize user input parameters on server side."
+                "remediation": f.get("remediation") or f.get("recommendation") or "Validate and sanitize user input parameters on server side."
             })
 
         return result, findings
@@ -625,17 +945,21 @@ class UnifiedScanOrchestrator:
 
         raw_findings = result.get("findings", [])
         for f in raw_findings:
+            sev = (f.get("severity") or "medium").lower()
+            cat = f.get("category") or "tls"
             findings.append({
                 "id": f.get("id") or f"tls-{int(time.time())}-{len(findings)}",
                 "moduleId": "tls",
                 "moduleName": "TLS/SSL Audit",
                 "title": f.get("title") or "TLS/SSL Cryptographic Weakness",
-                "severity": (f.get("severity") or "medium").lower(),
-                "cvss": float(f.get("cvss_score") or f.get("cvss") or 6.0),
-                "cwe": f.get("cwe") or "CWE-326",
+                "severity": sev,
+                "confidence": self._normalize_confidence(f.get("confidence", "firm")),
+                "cvss": float(f.get("cvss_score") or f.get("cvss") or self._default_cvss_for_severity(sev)),
+                "cwe": f.get("cwe") or self._cwe_for_category(cat, "CWE-326"),
                 "location": f"{self.cleaned_target}:443",
+                "evidence": f.get("evidence") or {},
                 "description": f.get("description") or "Cryptographic configuration weakness detected in TLS/SSL parameters.",
-                "remediation": f.get("remediation") or "Disable obsolete protocols and enforce modern cipher suites with PFS."
+                "remediation": f.get("remediation") or f.get("recommendation") or "Disable obsolete protocols and enforce modern cipher suites with PFS."
             })
 
         return result, findings
@@ -647,17 +971,21 @@ class UnifiedScanOrchestrator:
 
         raw_findings = result.get("findings", [])
         for f in raw_findings:
+            sev = (f.get("severity") or "medium").lower()
+            cat = f.get("category") or "security_headers"
             findings.append({
                 "id": f.get("id") or f"sec-{int(time.time())}-{len(findings)}",
                 "moduleId": "security-config",
                 "moduleName": "Security Config",
                 "title": f.get("title") or "Security Configuration Weakness",
-                "severity": (f.get("severity") or "medium").lower(),
-                "cvss": float(f.get("cvss_score") or f.get("cvss") or 5.0),
-                "cwe": f.get("cwe") or "CWE-693",
+                "severity": sev,
+                "confidence": self._normalize_confidence(f.get("confidence", "certain")),
+                "cvss": float(f.get("cvss_score") or f.get("cvss") or self._default_cvss_for_severity(sev)),
+                "cwe": f.get("cwe") or self._cwe_for_category(cat, "CWE-693"),
                 "location": f.get("header_name") or f.get("location") or self.target,
+                "evidence": f.get("evidence") or {},
                 "description": f.get("description") or "Security configuration audit identified missing or permissive controls.",
-                "remediation": f.get("remediation") or "Configure strict HTTP security headers and cookie flags."
+                "remediation": f.get("remediation") or f.get("recommendation") or "Configure strict HTTP security headers and cookie flags."
             })
 
         return result, findings
@@ -670,23 +998,35 @@ class UnifiedScanOrchestrator:
 
         raw_findings = result.get("findings", [])
         for f in raw_findings:
+            sev = (f.get("severity") or "info").lower()
+            cat = f.get("category") or "api_documentation"
+            evidence = f.get("evidence") or {}
+            loc = (
+                f.get("endpoint")
+                or f.get("location")
+                or (evidence.get("endpoint") if isinstance(evidence, dict) else None)
+                or (evidence.get("url") if isinstance(evidence, dict) else None)
+                or self.target
+            )
             findings.append({
                 "id": f.get("id") or f"api-{int(time.time())}-{len(findings)}",
                 "moduleId": "api-analysis",
                 "moduleName": "API Security",
                 "title": f.get("title") or "API Endpoint Security Finding",
-                "severity": (f.get("severity") or "medium").lower(),
-                "cvss": float(f.get("cvss_score") or f.get("cvss") or 6.5),
-                "cwe": f.get("cwe") or "CWE-639",
-                "location": f.get("endpoint") or f.get("location") or self.target,
-                "description": f.get("description") or "API vulnerability detected during automated endpoint testing.",
-                "remediation": f.get("remediation") or "Enforce server-side authorization and rate limiting."
+                "severity": sev,
+                "confidence": self._normalize_confidence(f.get("confidence", "firm")),
+                "cvss": float(f.get("cvss_score") or f.get("cvss") or self._default_cvss_for_severity(sev)),
+                "cwe": f.get("cwe") or self._cwe_for_category(cat, "CWE-200"),
+                "location": loc,
+                "evidence": evidence,
+                "description": f.get("description") or "API observation recorded during live endpoint testing.",
+                "remediation": f.get("remediation") or f.get("recommendation") or "Enforce server-side authorization and rate limiting."
             })
 
         return result, findings
 
     def _run_codebase_analysis(self) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
-        """Executes Codebase Security Analysis (SAST & Secrets)."""
+        """Executes Codebase Security Analysis (SAST & Secrets) only when code is explicitly provided."""
         findings = []
 
         if self.codebase_source_type == "zip" and self.uploaded_zip_bytes:
@@ -696,23 +1036,30 @@ class UnifiedScanOrchestrator:
         elif self.codebase_path and os.path.isdir(self.codebase_path):
             result = analyze_extracted_workspace(self.codebase_path, project_name=os.path.basename(self.codebase_path))
         else:
-            # Fallback to current project root directory
-            backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            result = analyze_extracted_workspace(backend_dir, project_name="AttackLens Workspace")
+            # Never fall back to scanning AttackLens's own backend workspace
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "No valid codebase directory or archive provided.",
+                "findings": []
+            }, []
 
         raw_findings = result.get("findings", [])
         for f in raw_findings:
+            sev = (f.get("severity") or "medium").lower()
             findings.append({
                 "id": f.get("id") or f"sast-{int(time.time())}-{len(findings)}",
                 "moduleId": "codebase-analysis",
                 "moduleName": "SAST & Secrets",
                 "title": f.get("title") or "Static Code Security Vulnerability",
-                "severity": (f.get("severity") or "medium").lower(),
-                "cvss": float(f.get("cvss") or f.get("cvss_score") or 6.0),
+                "severity": sev,
+                "confidence": self._normalize_confidence(f.get("confidence", "firm")),
+                "cvss": float(f.get("cvss") or f.get("cvss_score") or self._default_cvss_for_severity(sev)),
                 "cwe": f.get("cwe") or "CWE-798",
                 "location": f"{f.get('file', 'source')}:{f.get('line', 1)}",
+                "evidence": f.get("evidence") or f.get("code_context") or {},
                 "description": f.get("description") or "Static analysis rule flagged security weakness in code.",
-                "remediation": f.get("remediation") or "Refactor code to sanitize inputs and remove hardcoded secrets."
+                "remediation": f.get("remediation") or f.get("recommendation") or "Refactor code to sanitize inputs and remove hardcoded secrets."
             })
 
         return result, findings

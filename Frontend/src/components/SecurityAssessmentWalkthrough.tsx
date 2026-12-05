@@ -243,25 +243,30 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
     });
   }, [findings, findingSeverityFilter, findingSearchQuery]);
 
-  // Derived metrics from scan & attack surface
+  // Derived live metrics from scan, risk profile & attack surface (no hardcoded fake fallbacks)
   const targetName = scanRecord?.target || target;
-  const resolvedIp = scanRecord?.resolved_ip || (attackSurface?.inventory?.domains?.[0]?.ip) || '127.0.0.1';
+  const resolvedIp = scanRecord?.resolved_ip || (attackSurface?.inventory?.domains?.[0]?.ip) || '—';
   const durationText = scanRecord?.completed_at && scanRecord?.started_at
     ? `${((new Date(scanRecord.completed_at).getTime() - new Date(scanRecord.started_at).getTime()) / 1000).toFixed(1)}s`
-    : '18.4s';
-  const overallRiskScore = riskProfile?.overall_risk_score ?? scanRecord?.overall_score ?? (findings.length > 0 ? 65 : 0);
+    : '—';
+  const overallRiskScore = riskProfile?.overall_risk_score
+    ?? (scanRecord?.overall_score !== undefined ? Math.max(0, 100 - scanRecord.overall_score) : 0);
   const grade = riskProfile?.grade ?? scanRecord?.score_grade ?? 'A';
-  const riskLevel = riskProfile?.risk_level ?? scanRecord?.risk_rating ?? 'Low';
+  const riskLevel = riskProfile?.risk_level ?? scanRecord?.risk_rating ?? 'Informational';
   const postureScore = riskProfile?.posture_score ?? Math.max(0, 100 - overallRiskScore);
 
   const totalAssetsCount = attackSurface?.summary?.total_assets ?? (
     (attackSurface?.inventory?.ports?.length || 0) +
     (attackSurface?.inventory?.endpoints?.length || 0) +
-    (attackSurface?.inventory?.technologies?.length || 0) || 12
+    (attackSurface?.inventory?.technologies?.length || 0)
   );
-  const openPortsCount = attackSurface?.summary?.port_count ?? (attackSurface?.inventory?.ports?.length || 4);
-  const endpointsCount = attackSurface?.summary?.endpoint_count ?? (attackSurface?.inventory?.endpoints?.length || 8);
-  const technologiesCount = attackSurface?.summary?.technology_count ?? (attackSurface?.inventory?.technologies?.length || 5);
+  const openPortsCount = attackSurface?.summary?.port_count ?? (attackSurface?.inventory?.ports?.length || 0);
+  const endpointsCount = attackSurface?.summary?.endpoint_count ?? (attackSurface?.inventory?.endpoints?.length || 0);
+  const technologiesCount = attackSurface?.summary?.technology_count ?? (attackSurface?.inventory?.technologies?.length || 0);
+
+  const moduleStatusesMap = scanRecord?.module_statuses || {};
+  const executedModules = Object.values(moduleStatusesMap).filter((m: any) => m?.status === 'completed');
+  const activeModulesTotal = scanRecord?.active_modules?.length || Object.keys(moduleStatusesMap).length || 0;
 
   const findingCounts = useMemo(() => {
     const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0, total: findings.length };
@@ -504,7 +509,7 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
             <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 16 }}>
               <span style={{ fontSize: 11, color: 'var(--fg-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Modules Executed</span>
               <div style={{ fontSize: 20, fontWeight: 800, color: '#10b981', marginTop: 4 }}>
-                9 / 9
+                {executedModules.length} / {activeModulesTotal}
               </div>
             </div>
 
@@ -541,18 +546,24 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
               gap: 12
             }}>
               {[
-                { name: 'Port & Network Discovery', icon: <Server style={{ width: 15, height: 15 }} />, color: '#38bdf8', status: 'Completed' },
-                { name: 'HTTP Detection & Headers', icon: <Globe style={{ width: 15, height: 15 }} />, color: '#34d399', status: 'Completed' },
-                { name: 'Endpoint & Route Discovery', icon: <ArrowRight style={{ width: 15, height: 15 }} />, color: '#a78bfa', status: 'Completed' },
-                { name: 'Web Application Analysis', icon: <Layers style={{ width: 15, height: 15 }} />, color: '#fb923c', status: 'Completed' },
-                { name: 'Technology Fingerprinting', icon: <Cpu style={{ width: 15, height: 15 }} />, color: '#fbbf24', status: 'Completed' },
-                { name: 'TLS / SSL Security Audit', icon: <Lock style={{ width: 15, height: 15 }} />, color: '#06b6d4', status: 'Completed' },
-                { name: 'Security Configuration', icon: <ShieldCheck style={{ width: 15, height: 15 }} />, color: '#10b981', status: 'Completed' },
-                { name: 'API Security Analysis', icon: <Braces style={{ width: 15, height: 15 }} />, color: '#f43f5e', status: 'Completed' },
-                { name: 'Codebase Security (SAST)', icon: <FileCode style={{ width: 15, height: 15 }} />, color: '#8b5cf6', status: 'Completed' },
-              ].map((mod, i) => (
+                { id: 'ports', name: 'Port & Network Discovery', icon: <Server style={{ width: 15, height: 15 }} />, color: '#38bdf8' },
+                { id: 'http', name: 'HTTP Detection & Headers', icon: <Globe style={{ width: 15, height: 15 }} />, color: '#34d399' },
+                { id: 'endpoints', name: 'Endpoint & Route Discovery', icon: <ArrowRight style={{ width: 15, height: 15 }} />, color: '#a78bfa' },
+                { id: 'attack-surface', name: 'Web Application Analysis', icon: <Layers style={{ width: 15, height: 15 }} />, color: '#fb923c' },
+                { id: 'fingerprint', name: 'Technology Fingerprinting', icon: <Cpu style={{ width: 15, height: 15 }} />, color: '#fbbf24' },
+                { id: 'tls', name: 'TLS / SSL Security Audit', icon: <Lock style={{ width: 15, height: 15 }} />, color: '#06b6d4' },
+                { id: 'security-config', name: 'Security Configuration', icon: <ShieldCheck style={{ width: 15, height: 15 }} />, color: '#10b981' },
+                { id: 'api-analysis', name: 'API Security Analysis', icon: <Braces style={{ width: 15, height: 15 }} />, color: '#f43f5e' },
+                { id: 'codebase-analysis', name: 'Codebase Security (SAST)', icon: <FileCode style={{ width: 15, height: 15 }} />, color: '#8b5cf6' },
+              ].map((mod) => {
+                const modState: any = (moduleStatusesMap as Record<string, any>)[mod.id];
+                const rawStatus = modState?.status || 'skipped';
+                const statusLabel = rawStatus === 'completed' ? 'Completed' : rawStatus === 'failed' ? 'Failed' : rawStatus === 'running' ? 'Running' : 'Skipped';
+                const badgeColor = rawStatus === 'completed' ? '#10b981' : rawStatus === 'failed' ? '#ef4444' : '#8b949e';
+                const badgeBg = rawStatus === 'completed' ? 'rgba(16, 185, 129, 0.15)' : rawStatus === 'failed' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(139, 148, 158, 0.15)';
+                return (
                 <div
-                  key={i}
+                  key={mod.id}
                   style={{
                     background: 'var(--bg-inset)',
                     border: '1px solid var(--border-subtle)',
@@ -583,14 +594,15 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                     fontWeight: 700,
                     padding: '2px 6px',
                     borderRadius: 4,
-                    background: 'rgba(16, 185, 129, 0.15)',
-                    color: '#10b981',
+                    background: badgeBg,
+                    color: badgeColor,
                     textTransform: 'uppercase'
                   }}>
-                    {mod.status}
+                    {statusLabel}
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -654,47 +666,48 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
-                {(attackSurface?.inventory?.ports?.length ? attackSurface.inventory.ports : [
-                  { port: 80, service: 'HTTP', banner: 'nginx/1.24.0' },
-                  { port: 443, service: 'HTTPS', banner: 'TLS 1.3 / OpenSSL' },
-                  { port: 22, service: 'SSH', banner: 'OpenSSH 8.9p1' },
-                  { port: 8080, service: 'HTTP-ALT', banner: 'Gunicorn/Django' }
-                ]).map((p: any, idx: number) => (
-                  <div
-                    key={idx}
-                    onClick={() => setSelectedAssetDetail({ type: 'Port', ...p })}
-                    style={{
-                      background: 'var(--bg-inset)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 6,
-                      padding: '8px 12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      cursor: 'pointer',
-                      flexShrink: 0
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <code style={{ fontSize: 12, fontWeight: 800, color: '#38bdf8' }}>{p.port || p.number}/TCP</code>
-                        <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase',
-                          background: 'rgba(56,189,248,0.08)', padding: '1px 5px', borderRadius: 3 }}>
-                          {p.service || 'TCP'}
-                        </span>
-                      </div>
-                      {(p.banner || p.description) && (
-                        <div style={{ fontSize: 10, color: 'var(--fg-subtle)', marginTop: 2 }}>
-                          {p.banner || p.description}
+                {attackSurface?.inventory?.ports?.length ? (
+                  attackSurface.inventory.ports.map((p: any, idx: number) => (
+                    <div
+                      key={idx}
+                      onClick={() => setSelectedAssetDetail({ type: 'Port', ...p })}
+                      style={{
+                        background: 'var(--bg-inset)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 6,
+                        padding: '8px 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        cursor: 'pointer',
+                        flexShrink: 0
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <code style={{ fontSize: 12, fontWeight: 800, color: '#38bdf8' }}>{p.port || p.number}/TCP</code>
+                          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase',
+                            background: 'rgba(56,189,248,0.08)', padding: '1px 5px', borderRadius: 3 }}>
+                            {p.service || 'TCP'}
+                          </span>
                         </div>
-                      )}
+                        {(p.banner || p.description) && (
+                          <div style={{ fontSize: 10, color: 'var(--fg-subtle)', marginTop: 2 }}>
+                            {p.banner || p.description}
+                          </div>
+                        )}
+                      </div>
+                      <span style={{
+                        fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+                        background: 'rgba(16,185,129,0.1)', color: '#10b981'
+                      }}>OPEN</span>
                     </div>
-                    <span style={{
-                      fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
-                      background: 'rgba(16,185,129,0.1)', color: '#10b981'
-                    }}>OPEN</span>
+                  ))
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)', padding: '16px 8px', textAlign: 'center' }}>
+                    No open TCP listeners recorded for this scan.
                   </div>
-                ))}
+                )}
               </div>
               {(attackSurface?.inventory?.ports?.length ?? 0) > 6 && (
                 <div style={{ fontSize: 11, color: 'var(--fg-subtle)', textAlign: 'center', paddingTop: 4 }}>
@@ -722,31 +735,31 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {(attackSurface?.inventory?.technologies?.length ? attackSurface.inventory.technologies : [
-                  { name: 'Nginx', category: 'Web Server', version: '1.24.0' },
-                  { name: 'Django REST', category: 'Framework', version: '5.1' },
-                  { name: 'Python', category: 'Language', version: '3.11' },
-                  { name: 'React', category: 'UI Framework', version: '18.x' },
-                  { name: 'PostgreSQL', category: 'Database', version: '16.x' }
-                ]).map((tech: any, idx: number) => (
-                  <div
-                    key={idx}
-                    style={{
-                      background: 'var(--bg-inset)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 6,
-                      padding: '8px 12px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 2,
-                      minWidth: 130
-                    }}
-                  >
-                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-default)' }}>{tech.name}</span>
-                    <span style={{ fontSize: 10, color: '#a78bfa' }}>{tech.category || 'Technology'}</span>
-                    {tech.version && <span style={{ fontSize: 10, color: 'var(--fg-subtle)' }}>v{tech.version}</span>}
+                {attackSurface?.inventory?.technologies?.length ? (
+                  attackSurface.inventory.technologies.map((tech: any, idx: number) => (
+                    <div
+                      key={idx}
+                      style={{
+                        background: 'var(--bg-inset)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 6,
+                        padding: '8px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                        minWidth: 130
+                      }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--fg-default)' }}>{tech.name}</span>
+                      <span style={{ fontSize: 10, color: '#a78bfa' }}>{tech.category || 'Technology'}</span>
+                      {tech.version && <span style={{ fontSize: 10, color: 'var(--fg-subtle)' }}>v{tech.version}</span>}
+                    </div>
+                  ))
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)', padding: '16px 8px', width: '100%', textAlign: 'center' }}>
+                    No software technologies fingerprinted on target.
                   </div>
-                ))}
+                )}
               </div>
             </div>
 
@@ -769,15 +782,8 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 260, overflowY: 'auto' }}>
-                {(attackSurface?.inventory?.endpoints?.length ? attackSurface.inventory.endpoints.slice(0, 15) : [
-                  { path: '/api/v1/users', method: 'GET', status_code: 200 },
-                  { path: '/api/v1/auth/login', method: 'POST', status_code: 200 },
-                  { path: '/api/v1/admin/', method: 'GET', status_code: 403 },
-                  { path: '/graphql', method: 'POST', status_code: 200 },
-                  { path: '/health', method: 'GET', status_code: 200 },
-                  { path: '/api/token/', method: 'POST', status_code: 200 },
-                  { path: '/docs', method: 'GET', status_code: 200 },
-                ]).map((ep: any, idx: number) => {
+                {attackSurface?.inventory?.endpoints?.length ? (
+                  attackSurface.inventory.endpoints.slice(0, 15).map((ep: any, idx: number) => {
                   const method = ep.method || 'GET';
                   const path = ep.path || ep.url || '/';
                   const statusCode = ep.status_code || ep.status;
@@ -833,7 +839,12 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                       )}
                     </div>
                   );
-                })}
+                })
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)', padding: '16px 8px', textAlign: 'center' }}>
+                    No HTTP routes or API paths recorded for this scan.
+                  </div>
+                )}
               </div>
               {(attackSurface?.inventory?.endpoints?.length ?? 0) > 15 && (
                 <div style={{ fontSize: 11, color: 'var(--fg-subtle)', textAlign: 'center', paddingTop: 2 }}>
@@ -1033,9 +1044,14 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                       </div>
                     </div>
 
-                    <p style={{ fontSize: 13, color: 'var(--fg-muted)', lineHeight: 1.5, margin: 0 }}>
-                      {f.description}
-                    </p>
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--fg-muted)', textTransform: 'uppercase', marginBottom: 4 }}>
+                        Bug / Vulnerability Found
+                      </div>
+                      <p style={{ fontSize: 13, color: 'var(--fg-default)', lineHeight: 1.5, margin: 0 }}>
+                        {f.description}
+                      </p>
+                    </div>
 
                     {f.threat_scenario && (
                       <div style={{
@@ -1046,12 +1062,12 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                         fontSize: 12,
                         color: 'var(--fg-default)'
                       }}>
-                        <strong style={{ color: '#f59e0b' }}>⚠️ Theoretical Threat Scenario: </strong>
+                        <strong style={{ color: '#f59e0b' }}>Exploit Impact &amp; Attack Path: </strong>
                         <span style={{ color: 'var(--fg-muted)' }}>{f.threat_scenario}</span>
                       </div>
                     )}
 
-                    {/* Affected Asset & Evidence */}
+                    {/* Affected Asset, Live Evidence & Remediation */}
                     <div style={{
                       background: 'var(--bg-inset)',
                       border: '1px solid var(--border-subtle)',
@@ -1059,18 +1075,34 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
                       padding: '10px 12px',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 6,
+                      gap: 8,
                       fontSize: 12
                     }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ color: 'var(--fg-subtle)', fontWeight: 600 }}>Affected Asset:</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ color: 'var(--fg-subtle)', fontWeight: 600 }}>Affected Target:</span>
                         <code style={{ color: 'var(--fg-default)', fontWeight: 600 }}>{f.location || f.affectedAsset || f.target || targetName}</code>
                       </div>
 
+                      {f.evidence && typeof f.evidence === 'object' && Object.keys(f.evidence).length > 0 && (
+                        <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#38bdf8', background: 'rgba(56, 189, 248, 0.06)', padding: '6px 8px', borderRadius: 4, overflowX: 'auto' }}>
+                          {Object.entries(f.evidence).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join(' | ')}
+                        </div>
+                      )}
+
                       {f.remediation && (
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 4 }}>
-                          <span style={{ color: '#10b981', fontWeight: 700, flexShrink: 0 }}>Remediation:</span>
-                          <span style={{ color: 'var(--fg-default)' }}>{f.remediation}</span>
+                        <div style={{
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          borderLeft: '3px solid #10b981',
+                          padding: '8px 10px',
+                          borderRadius: '0 4px 4px 0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2
+                        }}>
+                          <span style={{ color: '#10b981', fontWeight: 700, fontSize: 11, textTransform: 'uppercase' }}>
+                            What Should Be Done (Actionable Fix)
+                          </span>
+                          <span style={{ color: 'var(--fg-default)', lineHeight: 1.5 }}>{f.remediation}</span>
                         </div>
                       )}
                     </div>
@@ -1207,37 +1239,43 @@ export const SecurityAssessmentWalkthrough: React.FC<SecurityAssessmentWalkthrou
               gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
               gap: 12
             }}>
-              {(riskProfile?.module_risk_breakdown ? Object.values(riskProfile.module_risk_breakdown) : [
-                { name: 'API Security', risk_score: 80, risk_level: 'Critical', finding_count: findingCounts.critical },
-                { name: 'Port & Network', risk_score: 45, risk_level: 'Medium', finding_count: openPortsCount },
-                { name: 'Web Application', risk_score: 30, risk_level: 'Low', finding_count: 2 },
-                { name: 'TLS / SSL Analysis', risk_score: 15, risk_level: 'Low', finding_count: 1 }
-              ]).map((m: any, idx: number) => (
-                <div
-                  key={idx}
-                  style={{
-                    background: 'var(--bg-inset)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 8,
-                    padding: '12px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between'
-                  }}
-                >
-                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--fg-default)' }}>{m.name || m.module_id}</div>
-                  <span style={{
-                    fontSize: 11,
-                    fontWeight: 800,
-                    padding: '2px 8px',
-                    borderRadius: 6,
-                    background: `${getRiskScoreColor(m.risk_score || 0)}15`,
-                    color: getRiskScoreColor(m.risk_score || 0)
-                  }}>
-                    {m.risk_score || 0} pts
-                  </span>
+              {riskProfile?.module_risk_breakdown ? (
+                Object.values(riskProfile.module_risk_breakdown).map((m: any, idx: number) => (
+                  <div
+                    key={idx}
+                    style={{
+                      background: 'var(--bg-inset)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 8,
+                      padding: '12px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--fg-default)' }}>{m.name || m.module_id}</div>
+                      <div style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2 }}>
+                        {m.finding_count || 0} finding(s) · Grade {m.grade || 'A'}
+                      </div>
+                    </div>
+                    <span style={{
+                      fontSize: 11,
+                      fontWeight: 800,
+                      padding: '2px 8px',
+                      borderRadius: 6,
+                      background: `${getRiskScoreColor(m.risk_score || 0)}15`,
+                      color: getRiskScoreColor(m.risk_score || 0)
+                    }}>
+                      {m.risk_score || 0} pts
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div style={{ fontSize: 12, color: 'var(--fg-muted)', padding: 12 }}>
+                  No per-module risk data recorded yet.
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
